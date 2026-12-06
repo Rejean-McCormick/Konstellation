@@ -3091,3 +3091,13 @@ td {
 .technical-reader-notice p {margin:0;line-height:1.5;max-width:70ch;}
 .technical-reader-notice button {flex-shrink:0;white-space:normal;}
 @media(max-width:850px){.fleet-simple .fleet-layout.has-selection {grid-template-columns:minmax(0,1fr);grid-template-areas:"detail" "cards";}.fleet-simple .fleet-detail{max-height:none;}.technical-reader-notice{flex-direction:column;align-items:flex-start;margin:16px;}}
+
+/* C1: graph-first only in the explicitly private Explorer session. */
+.c1-graph-actions { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin:16px 0; scroll-margin-top:24px; }
+.c1-graph-actions .primary { min-height:44px; }
+.c1-graph-sample { margin:12px 20px; font-size:14px; color:var(--muted,#56644f); }
+.workspace.c1-wide { grid-template-columns:minmax(0,1fr); }
+.workspace.c1-wide:has(.inspector) { grid-template-columns:minmax(0,1fr); }
+@media (min-width:1321px) {
+  .workspace.c1-wide:has(.inspector) { grid-template-columns:minmax(0,1fr) 390px; }
+}

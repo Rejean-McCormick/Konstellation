@@ -61,6 +61,29 @@
     constellationPath = [],
     satelliteLimit = 8;
   let locale = 'fr';
+  let c1Private=false;
+  let c1FiltersOpen=false;
+  const c1GraphText={
+    fr:{open:'Explorer le graphe',sample:'Point de départ : entités de cette page. Choisis un concept pour afficher ses relations documentées.',detail:'Fiche et sources'},
+    en:{open:'Explore the graph',sample:'Starting point: entities on this page. Choose a concept to see its documented relationships.',detail:'Details and sources'},
+    es:{open:'Explorar el grafo',sample:'Punto de partida: entidades de esta página. Elige un concepto para ver sus relaciones documentadas.',detail:'Ficha y fuentes'},
+    it:{open:'Esplora il grafo',sample:'Punto di partenza: entità di questa pagina. Scegli un concetto per vedere le sue relazioni documentate.',detail:'Scheda e fonti'},
+    fi:{open:'Tutki graafia',sample:'Lähtökohta: tämän sivun entiteetit. Valitse käsite nähdäksesi sen dokumentoidut suhteet.',detail:'Tiedot ja lähteet'},
+    de:{open:'Graph erkunden',sample:'Ausgangspunkt: Entitäten auf dieser Seite. Wähle einen Begriff, um seine dokumentierten Beziehungen zu sehen.',detail:'Details und Quellen'}
+  };
+  $: graphText=c1GraphText[locale] || c1GraphText.en;
+  $: graphFocus=constellationPath.at(-1);
+
+  const c1Locales=['fr','en','es','it','fi','de'];
+  $: routedKristal=c1Private&&kristal?`${kristal}:${locale}`:kristal;
+  function chooseLocale(value){
+    if(c1Private&&!c1Locales.includes(value))return;
+    if(value===locale)return;
+    setLocale(value);
+    // A private runtime is pinned to one display locale. Reopen the same
+    // dataset with a new context; no stale query/cursor crosses the boundary.
+    if(c1Private)location.reload();
+  }
   let technicalOpen = false, technicalContext = '';
   $: technicalView = technicalReaderView(boot, query?.selection?.entityType);
   $: nextTechnicalContext = JSON.stringify([kristal, query?.context, query?.selection?.entityType, boot?.principal]);
@@ -234,7 +257,7 @@
   async function api(path, body, signal) {
     const headers = body === undefined ? {} : { 'Content-Type': 'application/json' };
     if (authToken) headers.Authorization = `Bearer ${authToken}`;
-    if (kristal) headers['X-Konstellation-Kristal'] = kristal;
+    if (kristal) headers['X-Konstellation-Kristal'] = c1Private?`${kristal}:${locale}`:kristal;
     const r = await fetch('/api/' + path, {
       method: body === undefined ? 'GET' : 'POST',
       headers,
@@ -310,8 +333,9 @@
     selectedIds = [];
     constellationPath = [];
     navigationPlan = null;
-    navigationRecipe = 'catalogue';
-    navigationPinned = false;
+    navigationRecipe = c1Private ? 'constellation' : 'catalogue';
+    navigationPinned = c1Private;
+    if(c1Private){ view='constellation'; c1FiltersOpen=false; }
     currentCursor = null;
     syncDates();
   }
@@ -332,7 +356,7 @@
     try {
       const nextBoot = await api('bootstrap');
       initializeExploration(nextBoot);
-      try { localStorage.setItem('konstellation.kristal.v1', kristal); } catch {}
+      try { localStorage.setItem(c1Private?'konstellation.c1.kristal.v1':'konstellation.kristal.v1', kristal); } catch {}
       await run();
       notice = `Kristal « ${target.label} » chargé.`;
     } catch (e) {
@@ -504,7 +528,7 @@
         future = [];
       }
       if (kristal !== previousKristal) {
-        try { localStorage.setItem('konstellation.kristal.v1', kristal); } catch {}
+        try { localStorage.setItem(c1Private?'konstellation.c1.kristal.v1':'konstellation.kristal.v1', kristal); } catch {}
       }
     if (!boot || boot.context?.readerPolicyRef !== s.query?.context?.readerPolicyRef)
       await refreshBootstrap(s.query?.context?.readerPolicyRef);
@@ -595,6 +619,31 @@
     const recipe = navigationPlan?.views?.find((item) => item.id === 'constellation') || { id: 'constellation', rendererId: 'constellation' };
     applyNavigationRecipe(recipe, true);
   }
+  async function scrollToGraph() {
+    await tick();
+    document.getElementById('c1-graph-actions')?.scrollIntoView({behavior:'smooth',block:'start'});
+  }
+  function closeC1GraphDetail() {
+    detailController?.abort();
+    selected=null;
+    detail=null;
+    detailBusy=false;
+  }
+  async function focusC1Graph(id) {
+    if (!entityMap[id]) return;
+    closeC1GraphDetail();
+    c1FiltersOpen=false;
+    constellationPath=[{focus:{kind:'entity',id},groupId:null,label:labelMap[id]||id}];
+    openConstellation();
+    await scrollToGraph();
+  }
+  async function openC1Graph() {
+    c1FiltersOpen=false;
+    if(selected && (graphFocus?.focus?.id!==selected || graphFocus?.groupId)) return focusC1Graph(selected);
+    closeC1GraphDetail();
+    openConstellation();
+    await scrollToGraph();
+  }
   function filterFor(id) {
     return query.selection.filters.find((f) => f.relation === id);
   }
@@ -665,11 +714,12 @@
     const next = clone(query);
     next.selection = { entityType: entity.type, ids: [entity.id], filters: [], links: [] };
     const nextLens = boot.lenses.find((l) => l.rootType === entity.type)?.id || 'type:' + entity.type;
-    view = 'list';
-    navigationRecipe = 'catalogue';
-    navigationPinned = false;
+    view = c1Private ? 'constellation' : 'list';
+    navigationRecipe = c1Private ? 'constellation' : 'catalogue';
+    navigationPinned = c1Private;
     showQuery = false;
     await commit(next, { lens: nextLens });
+    if(c1Private){ await focusC1Graph(entity.id); return; }
     await tick();
     document.querySelector('.workspace')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
@@ -693,6 +743,7 @@
     }
   }
   function remember() {
+    if(c1Private)return;
     try {
       const name = saveName.trim() || 'Exploration du ' + new Date().toLocaleDateString('fr');
       saved = [{ id: crypto.randomUUID(), name, state: state() }, ...saved].slice(0, 40);
@@ -712,6 +763,7 @@
     }
   }
   function download() {
+    if(c1Private)return;
     const blob = new Blob([JSON.stringify(state(), null, 2)], { type: 'application/json' }),
       url = URL.createObjectURL(blob),
       a = document.createElement('a');
@@ -721,6 +773,7 @@
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
   async function importFile(e) {
+    if(c1Private)return;
     const file = e.target.files?.[0];
     if (!file) return;
     try {
@@ -733,6 +786,7 @@
     e.target.value = '';
   }
   async function share() {
+    if(c1Private)return;
     try {
       const bytes = new TextEncoder().encode(JSON.stringify(state()));
       const value = btoa(String.fromCharCode(...bytes));
@@ -812,12 +866,14 @@
       try {
         authToken = sessionStorage.getItem('konstellation.auth.token') || '';
         const collection = await api('kristals');
+        c1Private=collection.c1Private===true;
+        if(c1Private&&!c1Locales.includes(locale))setLocale('fr');
         kristalSelectable = Boolean(collection.selectable);
         selectionRequired = Boolean(collection.requiresSelection);
         kristals = Array.isArray(collection.items) ? collection.items : [];
         if (kristalSelectable) {
           let remembered = '';
-          try { remembered = localStorage.getItem('konstellation.kristal.v1') || ''; } catch {}
+          try { remembered = localStorage.getItem(c1Private?'konstellation.c1.kristal.v1':'konstellation.kristal.v1') || ''; } catch {}
           kristal = selectionRequired ? '' : kristals.some((item) => item.id === remembered && item.available)
             ? remembered
             : collection.current || collection.defaultKristal || kristals.find((item) => item.available)?.id || '';
@@ -858,7 +914,7 @@
         } catch {
           saved = [];
         }
-        if (!selectionRequired && location.hash.startsWith('#exploration=')) {
+        if (!c1Private && !selectionRequired && location.hash.startsWith('#exploration=')) {
           try {
             const encoded = decodeURIComponent(location.hash.slice(13));
             if (encoded.length > 16000) throw Error('Lien trop long.');
@@ -896,16 +952,16 @@
       <span>Konstellation<small>{ui(locale,'brandTagline')}</small></span>
     </a>
     <nav aria-label="Navigation principale">
-      {#if fleetEnabled}<button class:active={fleetView} on:click={() => (fleetView = true)}>{locale === 'fr' ? 'Mes Kristals' : 'My Kristals'}</button>{#if !selectionRequired || kristal}<button class:active={!fleetView} on:click={() => (fleetView = false)}>Explorer</button>{/if}{:else}<a class="active" href="/">Explorer</a>{/if}<a href="/kristals-publics/index.html">✦ {publicKristalsLabel(locale)}</a>{#if boot?.v11Available}<a href="/v11">Kristal v11</a>{/if}{#if boot && query && !fleetView && !technicalView && (!selectionRequired || kristal)}<a href="#astrolabe" on:click={openAstrolabe}>Astrolabe</a>{/if}<button
+      {#if fleetEnabled}<button class:active={fleetView} on:click={() => (fleetView = true)}>{locale === 'fr' ? 'Mes Kristals' : 'My Kristals'}</button>{#if !selectionRequired || kristal}<button class:active={!fleetView} on:click={() => (fleetView = false)}>Explorer</button>{/if}{:else}<a class="active" href="/">Explorer</a>{/if}{#if !c1Private}<a href="/kristals-publics/index.html">✦ {publicKristalsLabel(locale)}</a>{/if}{#if boot?.v11Available}<a href="/v11">Diagnostic V11</a>{/if}{#if boot && query && !fleetView && !technicalView && (!selectionRequired || kristal)}<a href="#astrolabe" on:click={openAstrolabe}>Astrolabe</a>{/if}{#if !c1Private}<button
         class:active={showSaved}
         on:click={() => (showSaved = !showSaved)}
-        >{ui(locale,'saved')} <span class="nav-count">{saved.length}</span></button
-      ><button on:click={() => (showSource = !showSource)}>{ui(locale,'about')}</button>
+        >{ui(locale,'saved')} <span class="nav-count">{saved.length}</span></button>{/if}
+      <button on:click={() => (showSource = !showSource)}>{ui(locale,'about')}</button>
     </nav>
     <label class="language-switch" for="konstellation-language">
       <span>{ui(locale,'language')}</span>
-      <select id="konstellation-language" aria-label={ui(locale,'language')} value={locale} on:change={(e) => setLocale(e.currentTarget.value)}>
-        {#each LOCALES as language}<option value={language}>{LANGUAGE_NAMES[language]}</option>{/each}
+      <select id="konstellation-language" aria-label={ui(locale,'language')} value={locale} disabled={switchingKristal || busy} on:change={(e) => chooseLocale(e.currentTarget.value)}>
+        {#each (c1Private?c1Locales:LOCALES) as language}<option value={language}>{LANGUAGE_NAMES[language]}</option>{/each}
       </select>
     </label>
     <span class="local-indicator"><i></i> {boot?.principal ? ui(locale,'connected') : (authRequired ? ui(locale,'private') : ui(locale,'loading'))}{#if boot?.principal && boot.principal.id !== 'local-user'} <button class="logout-link" type="button" on:click={signOut}>{ui(locale,'logout')}</button>{/if}</span>
@@ -938,7 +994,7 @@
           <h1>{technicalView ? (locale === 'fr' ? 'Structure du Kristal' : 'Kristal structure') : ui(locale,'introTitle')}<span>.</span></h1>
           <p>{technicalView ? (locale === 'fr' ? 'Cette perspective décrit la structure technique du Kristal, pas les connaissances de son domaine.' : 'This perspective describes the technical structure of the Kristal, not its domain knowledge.') : ui(locale,'introDescription')}</p>
         </div>
-        {#if !technicalView || technicalOpen}<div class="intro-actions">
+        {#if !c1Private && (!technicalView || technicalOpen)}<div class="intro-actions">
           <button class="button subtle-button" on:click={share}>{'↗ ' + ui(locale,'share')}</button><button
             class="button primary"
             on:click={() => (showSaved = true)}>{'＋ ' + ui(locale,'save')}</button
@@ -962,7 +1018,8 @@
           {/each}
         </div>
       </section>{/if}
-      {#if !technicalView}<Astrolabe {locale} entities={boot.entities.filter(entity => !technicalReaderView(boot, entity.type))} typeLabels={boot?.presentation?.typeLabels || {}} preferredType={boot.lenses.find(l => !technicalReaderView(boot,l.rootType))?.rootType || ''} corpusTitle={boot.title} onNavigate={errorGuard(navigateFromAstrolabe)} />{/if}
+      {#if !technicalView}<Astrolabe {locale} entities={boot.entities.filter(entity => !technicalReaderView(boot, entity.type))} typeLabels={boot?.presentation?.typeLabels || {}} preferredType={boot.lenses.find(l => !technicalReaderView(boot,l.rootType))?.rootType || ''} corpusTitle={boot.title} graphFirst={c1Private} onNavigate={errorGuard(navigateFromAstrolabe)} />{/if}
+      {#if c1Private}<div class="language-fallback" role="note">{locale==='fr'?'Patrimoine privé · non canonique · publication interdite · les correspondances candidates ne sont pas acceptées.':'Private corpus · non-canonical · no publication · candidate mappings are not accepted.'} · {boot.c1?.identity_count} / {boot.c1?.assertion_count}</div>{/if}
       {#if boot.readingNotice && (!technicalView || technicalOpen)}<div class="demo-banner" role="note">
           <span class="tiny-star">✦</span><strong>{boot.readingNotice.heading}</strong><span>{boot.readingNotice.text}</span>
         </div>{/if}
@@ -1009,7 +1066,7 @@
             on:click={() => (showSource = false)}>×</button
           >
         </section>{/if}
-      {#if showSaved}<section class="utility-panel saved-panel">
+      {#if showSaved && !c1Private}<section class="utility-panel saved-panel">
           <div class="saved-header">
             <h2>{ui(locale,'saved')}</h2>
             <p>{ui(locale,'savedHelp')}</p>
@@ -1102,11 +1159,18 @@
         capabilities={boot.communication}
         disabled={busy || !!error}
         {authToken}
-        {kristal}
+        kristal={routedKristal}
       />
-      {#if showSource}<KompilerPanel {authToken} />{/if}
-      <div class="workspace">
-        <aside class="filters-panel" aria-label="Filtres">
+      {#if showSource && !c1Private}<KompilerPanel {authToken} />{/if}
+      {#if c1Private}<div id="c1-graph-actions" class="c1-graph-actions">
+        <button class="button primary" data-testid="c1-open-graph" aria-pressed={view==='constellation'} disabled={busy || !result} on:click={errorGuard(openC1Graph)}>◈ {graphText.open}</button>
+        <button class="button" data-testid="c1-toggle-filters" aria-expanded={c1FiltersOpen} on:click={() => c1FiltersOpen=!c1FiltersOpen}>{ui(locale,'refine')} {c1FiltersOpen?'▴':'▾'}</button>
+        {#if view==='constellation' && graphFocus?.focus?.kind==='entity' && !graphFocus.groupId}
+          <button class="button" data-testid="c1-graph-detail" on:click={() => inspect(graphFocus.focus.id)}>{graphText.detail} ↗</button>
+        {/if}
+      </div>{/if}
+      <div class="workspace" class:c1-wide={c1Private&&!c1FiltersOpen}>
+        {#if !c1Private || c1FiltersOpen}<aside class="filters-panel" aria-label="Filtres">
           <div class="panel-heading">
             <h2>{ui(locale,'refine')}</h2>
             <button
@@ -1198,7 +1262,7 @@
               {ui(locale,'filterNote')}
             </p>
           </div>
-        </aside>
+        </aside>{/if}
         <section class="results-panel" aria-label="Résultats">
           <div class="journey-toolbar">
             <div class="history-controls">
@@ -1361,9 +1425,11 @@
                 koreographEnabled={boot?.koreographAvailable === true && !fleetView && !technicalView && !switchingKristal}
                 koreographRevision={JSON.stringify(boot?.principal || null)}
                 {authToken}
-                {kristal}
+                kristal={routedKristal}
               />
-            {:else if view === 'constellation' || view === 'graph'}<ConstellationView
+            {:else if view === 'constellation' || view === 'graph'}
+              {#if c1Private && !constellationPath.length}<p class="c1-graph-sample">{graphText.sample}</p>{/if}
+              <ConstellationView
                 {locale}
                 {rows}
                 labels={labelMap}
@@ -1373,11 +1439,12 @@
                 lensRef={lensId}
                 bind:path={constellationPath}
                 bind:limit={satelliteLimit}
+                onPathChange={() => { if(c1Private)closeC1GraphDetail(); }}
                 koreographEnabled={boot?.koreographAvailable === true && !fleetView && !technicalView && !switchingKristal}
                 koreographSession={JSON.stringify(boot?.principal || null)}
-                inspect={(id) => inspect(id)}
+                inspect={(id) => { if(!c1Private)inspect(id); }}
                 {authToken}
-                {kristal}
+                kristal={routedKristal}
               />
             {:else if view === 'table'}<div class="table-wrap">
                 <table>
@@ -1408,7 +1475,7 @@
                         checked={selectedIds.includes(row.entityId)}
                         on:change={() => pick(row.entityId)}
                       /></label
-                    ><button class="entity-main" on:click={() => inspect(row.entityId)}
+                    ><button class="entity-main" on:click={errorGuard(() => c1Private ? focusC1Graph(row.entityId) : inspect(row.entityId))}
                       ><span class={'entity-avatar avatar-' + (i % 4)}
                         >{entity?.label
                           ?.split(' ')
@@ -1519,6 +1586,7 @@
                     {#if a.payload.scope}<dl class="detail-list scope-list">
                         {#each Object.entries(a.payload.scope) as [key, value]}<div><dt>{scopeLabels[key] || key.replaceAll('_', ' ')}</dt><dd>{readableStatus(value)}</dd></div>{/each}
                       </dl>{/if}
+                    {#if a.payload.c1NativeAssertion}<details><summary>V11 · KA / KP / KS</summary><pre>{JSON.stringify(a.payload.c1NativeAssertion,null,2)}</pre></details>{/if}
                     <p>{ui(locale,'validatedAs')} : {readableStatus(a.payload.validatedAs)}</p>
                     {#if a.payload.recognitionStatus}<p>
                         {ui(locale,'recognition')} : {readableStatus(a.payload.recognitionStatus)}

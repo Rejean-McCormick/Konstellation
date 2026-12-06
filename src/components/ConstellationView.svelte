@@ -14,6 +14,7 @@
   export let path = [];
   export let limit = 8;
   export let inspect = () => {};
+  export let onPathChange = () => {};
   export let authToken = '';
   export let kristal = '';
   export let koreographEnabled = false;
@@ -76,7 +77,14 @@
     totalCandidates: rows.length,
     truncated: rows.length > rootSatellites.length,
   };
-  $: if (!current) data = rootModel;
+  $: if (!current) {
+    if(requestedKey){
+      controller?.abort();
+      requestedKey=''; resolvedKey=''; resolvedPathDepth=0; resolvedCenterKey='root';
+      busy=false; error=''; clearPreview();
+    }
+    data = rootModel;
+  }
 
   $: model = data || rootModel;
   $: previousEntry = resolvedPathDepth > 1 ? path[resolvedPathDepth - 2] : null;
@@ -196,6 +204,7 @@
     openPortrait = null;
     const entry = { focus: node.target.focus, groupId: node.target.groupId, label: node.label };
     path = [...path, entry];
+    onPathChange(path);
     if (entry.focus.kind === 'entity' && !entry.groupId) inspect(entry.focus.id);
   }
 
@@ -205,6 +214,7 @@
     const nextPath = index < 0 ? [] : path.slice(0, index + 1);
     const nextDepth = nextPath.length;
     path = nextPath;
+    onPathChange(path);
 
     if (!nextDepth) {
       controller?.abort();

@@ -8,6 +8,7 @@
   export let preferredType = '';
   export let typeLabels = {};
   export let onNavigate = () => {};
+  export let graphFirst = false;
   let term = '';
 
   const normalize = normalizeTerm;
@@ -26,7 +27,7 @@
 <section class="astrolabe" id="astrolabe" data-testid="astrolabe" aria-labelledby="astrolabe-title">
   <div class="astrolabe-orbit" aria-hidden="true"><span class="orbit orbit-one"></span><span class="orbit orbit-two"></span><span class="astrolabe-star">✦</span></div>
   <div class="astrolabe-copy"><div class="eyebrow">ASTROLABE</div><h2 id="astrolabe-title">{ui(locale,'astrolabeTitle')}</h2><p>{ui(locale,'astrolabeDescription')} — {corpusTitle}</p>
-    <form class="astrolabe-search" on:submit|preventDefault={submit}><span aria-hidden="true">⌖</span><input data-testid="astrolabe-search" aria-label={locale === 'fr' ? 'Orienter l’Astrolabe' : ui(locale,'astrolabeSearch')} bind:value={term} placeholder={examples.length?`Ex. ${examples.slice(0,3).join(', ')}…`:ui(locale,'astrolabeSearch')+'…'} autocomplete="off"/><button class="button primary" type="submit" disabled={!results.length}>{ui(locale,'astrolabeAction')} →</button></form>
+    <form class="astrolabe-search" on:submit|preventDefault={submit}><span aria-hidden="true">⌖</span><input data-testid="astrolabe-search" aria-label={locale === 'fr' ? 'Orienter l’Astrolabe' : ui(locale,'astrolabeSearch')} bind:value={term} placeholder={examples.length?`Ex. ${examples.slice(0,3).join(', ')}…`:ui(locale,'astrolabeSearch')+'…'} autocomplete="off"/><button class="button primary" type="submit" disabled={!results.length}>{graphFirst ? '◈ '+ui(locale,'constellation') : ui(locale,'astrolabeAction')} →</button></form>
     <div class="astrolabe-examples" aria-label={ui(locale,'astrolabeExamples')}>{#each examples as example}<button class:active={normalize(term)===normalize(example)} on:click={()=>term=example}>{example}</button>{/each}<button class="surprise" on:click={surprise}>✦ {ui(locale,'astrolabeSurprise')}</button></div>
   </div>
   {#if term.trim()}<div class="astrolabe-reading" data-testid="astrolabe-reading" aria-live="polite"><div class="astrolabe-reading-head"><div><small>{ui(locale,'astrolabeReading')}</small><strong>{term}</strong></div><span class:direct={results.length} class:empty={!results.length} class="astrolabe-status">{results.length} {ui(locale,'astrolabeTracks')}</span></div>

@@ -13,12 +13,13 @@ import { authenticate, requireScope, issueSessionCookie, expireSessionCookie } f
 import { requestId, increment, observe, gauge, metricsSnapshot, log } from './observability.mjs';
 import { versionInfo } from './version.mjs';
 import { fleetForPrincipal, readFleetExport, readDiscoveryCatalog } from './integrations/fleet.mjs';
-import { loadV11Config, v11Catalog, v11View, v11Neighborhood } from './integrations/kristal-v11.mjs';
+import { loadV11Config, v11Catalog, v11View, v11Neighborhood, v11MeshPage, v11MeshNeighborhood, c1ExplorerFingerprint } from './integrations/kristal-v11.mjs';
 import { publicKristalsProvider } from './public-kristals.mjs';
+import { projectC1Explorer, C1_LOCALES } from './integrations/c1-explorer-projection.mjs';
 
 export function loadLenses(engine, dir) {
   const configured = [];
-  dir ||= process.env.KONSTELLATION_LENSES || null;
+  dir = dir === false ? null : (dir || process.env.KONSTELLATION_LENSES || null);
   if (dir) {
     if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) fail('INVALID_CONFIG', 'Répertoire de Lens introuvable.', 500);
     for (const name of fs.readdirSync(dir).filter((n) => n.endsWith('.json')).sort()) configured.push(readJson(path.join(dir, name)));
@@ -76,8 +77,11 @@ export function createServer({
   config = loadConfig(),
   collection = null,
   v11Reader = null,
+  c1Explorer = false,
 } = {}) {
-  lenses ||= loadLenses(engine);
+  if(c1Explorer&&(!v11Reader||config.deploymentProfile!=='local'||config.anonymousReadonly||!['127.0.0.1','::1','localhost'].includes(config.host)))
+    fail('INVALID_CONFIG','Explorateur C1 réservé à une session privée loopback avec lecteur V11 configuré.',500);
+  lenses ||= loadLenses(engine,c1Explorer?false:null);
   // Readiness means more than “the JSON parsed”: build the default policy scope
   // and its navigation profile before accepting traffic. Invalid policy/index
   // state therefore prevents startup instead of degrading silently later.
@@ -132,6 +136,39 @@ export function createServer({
     }
     return runtimeCache.get(key);
   };
+  // Same historical engine and Explorer; opt-in private source selection.
+  // No automatic fallback to the demo if a native dataset is refused.
+  const c1Items = (principal) => v11Catalog(v11Reader,principal,config.deploymentProfile).datasets.map(d=>({
+    id:d.id,label:d.title,available:!d.access_mode&&Boolean(v11Reader.datasets.find(x=>x.id===d.id)?.external),
+    ...(d.access_mode?{reason:'MESH : moteur paginé disponible uniquement dans le diagnostic V11.'}:{}),
+  }));
+  const c1Default = items => items.find(x=>x.id==='agriculture'&&x.available)?.id || items.find(x=>x.available)?.id;
+  function c1Selection(req,principal){
+    const items=c1Items(principal), raw=req.headers['x-konstellation-kristal'];
+    const value=raw||`${c1Default(items)}:fr`;
+    const match=typeof value==='string'&&/^([a-z][a-z0-9_-]{0,63}):([a-z]{2})$/.exec(value);
+    if(!match||!items.some(x=>x.available&&x.id===match[1])||!C1_LOCALES.includes(match[2]))
+      fail('KRISTAL_NOT_FOUND','Kristal ou langue C1 indisponible.',422);
+    return {id:match[1],locale:match[2]};
+  }
+  // One bounded in-memory runtime; exact source/pin/lexical fingerprints checked
+  // on every access. Never persist or send the normalized projection as a pack.
+  let c1Cache=null;
+  function c1Runtime(principal,selection){
+    const {id,locale}=selection;
+    const snap=c1ExplorerFingerprint(v11Reader,principal,config.deploymentProfile,id,locale);
+    const roles=[...new Set(principal.roles||[])].sort(), key=JSON.stringify([snap.key,principal.id,roles]);
+    if(c1Cache?.key===key)return c1Cache.runtime;
+    c1Cache=null;
+    const view=v11View(v11Reader,principal,config.deploymentProfile,id,locale);
+    if(Object.entries(snap.hashes).some(([k,v])=>view.source[k+'_sha256']!==v)||c1ExplorerFingerprint(v11Reader,principal,config.deploymentProfile,id,locale).key!==snap.key)
+      fail('V11_VALIDATION_FAILED','Sources V11 modifiées pendant la validation.',422);
+    const pack=projectC1Explorer(view,locale,snap.ds.title);
+    const selectedEngine=new Engine(pack,{roles,secret:engine.secret,maxOperations:engine.limits.maxOperations,deadlineMs:engine.limits.deadlineMs,cacheSize:16});
+    const selectedLenses=loadLenses(selectedEngine,false);
+    const context=selectedEngine.context();selectedEngine.scope(context);selectedEngine.visibleProfiler(context);
+    const runtime={engine:selectedEngine,lenses:selectedLenses};c1Cache={key,runtime};return runtime;
+  }
   const server = http.createServer(async (req,res) => {
     const started=performance.now(); const rid=requestId(req.headers['x-request-id']);
     res.setHeader('X-Request-ID',rid); res.setHeader('X-Content-Type-Options','nosniff'); res.setHeader('Referrer-Policy','no-referrer'); res.setHeader('X-Frame-Options','DENY'); res.setHeader('Permissions-Policy','camera=(), microphone=(), geolocation=(), payment=(), usb=()'); res.setHeader('Cross-Origin-Opener-Policy','same-origin'); res.setHeader('Cross-Origin-Resource-Policy','same-origin'); res.setHeader('X-Permitted-Cross-Domain-Policies','none'); res.setHeader('Content-Security-Policy',cspFor(config));
@@ -174,7 +211,7 @@ export function createServer({
         if(req.method==='GET' && url.pathname==='/api/metrics') { requireScope(principal,'metrics'); return send(metricsSnapshot()); }
         if(req.method==='GET' && url.pathname==='/api/fleet') {
           requireScope(principal,'read');
-          if(!config.fleetEnabled || config.deploymentProfile !== 'local' || principal.id === 'anonymous')
+          if(c1Explorer || !config.fleetEnabled || config.deploymentProfile !== 'local' || principal.id === 'anonymous')
             fail('NOT_FOUND','Fleet navigation is unavailable.',404);
           // ACL filtering occurs on the server, before search, counts or client-side facets.
           return send(fleetForPrincipal(principal, readFleetExport(config.fleetExportFile, config.fleetPolicyFile), collection, readDiscoveryCatalog(config.fleetDiscoveryFile)));
@@ -189,6 +226,14 @@ export function createServer({
           requireScope(principal,'read');
           return send(v11View(v11Reader,principal,config.deploymentProfile,url.searchParams.get('dataset'),url.searchParams.get('locale')));
         }
+        if(req.method==='GET' && url.pathname==='/api/v11/page') {
+          requireScope(principal,'read');
+          return send(await v11MeshPage(v11Reader,principal,config.deploymentProfile,url.searchParams.get('dataset'),url.searchParams.get('locale'),url.searchParams.get('q'),url.searchParams.get('offset')));
+        }
+        if(req.method==='GET' && url.pathname==='/api/v11/mesh-neighborhood') {
+          requireScope(principal,'read');
+          return send(await v11MeshNeighborhood(v11Reader,principal,config.deploymentProfile,url.searchParams.get('dataset'),url.searchParams.get('locale'),url.searchParams.get('id'),url.searchParams.get('offset')));
+        }
         if(req.method==='GET' && url.pathname==='/api/v11/neighborhood') {
           requireScope(principal,'read');
           const view=v11View(v11Reader,principal,config.deploymentProfile,url.searchParams.get('dataset'),url.searchParams.get('locale'));
@@ -196,6 +241,7 @@ export function createServer({
         }
         if(req.method==='GET' && url.pathname==='/api/kristals') {
           requireScope(principal,'read');
+          if(c1Explorer){const items=c1Items(principal),current=c1Default(items);return send({selectable:true,requiresSelection:false,current,defaultKristal:current,items,c1Private:true,publication_authorized:false});}
           const current = requestedKristal(req);
           return send({
             selectable: Boolean(collection?.selectable),
@@ -205,8 +251,14 @@ export function createServer({
             items: collection?.items || [],
           });
         }
-        const selectedKristal = requestedKristal(req);
-        const runtime = await runtimeFor(principal, selectedKristal);
+        if(c1Explorer){
+          requireScope(principal,'read');
+          if(url.pathname.startsWith('/api/sa')||url.pathname.startsWith('/api/kompiler/'))
+            fail('ACCESS_DENIED','Communication et export externes désactivés pour les candidats privés.',403);
+        }
+        const c1Selected=c1Explorer?c1Selection(req,principal):null;
+        const selectedKristal = c1Selected?c1Selected.id:requestedKristal(req);
+        const runtime = c1Selected?c1Runtime(principal,c1Selected):await runtimeFor(principal, selectedKristal);
         const requestEngine = runtime.engine;
         const requestLenses = runtime.lenses;
         if(req.method==='GET' && url.pathname==='/api/kompiler/capabilities') {
@@ -219,8 +271,9 @@ export function createServer({
           const bootContext=requestedPolicyRef ? requestEngine.context(requestedPolicyRef) : requestEngine.context();
           // scope() validates the requested policy before any registry/Lens metadata is exposed.
           requestEngine.scope(bootContext);
-          const communication=await semantik.capabilities(); const bootStart=performance.now(); const boot=requestEngine.bootstrap(requestLenses,bootContext); observe('bootstrap_duration_ms',performance.now()-bootStart); boot.capabilities.sa=communication.available;
-          return send(url.pathname==='/api/bootstrap'?{...boot,communication,kristal:selectedKristal,v11Available:config.deploymentProfile==='local'&&Boolean(v11Reader?.principals?.has(principal.id)),koreographAvailable:config.deploymentProfile==='local'&&principal.id!=='anonymous'&&process.env.KONSTELLATION_KOREOGRAPH!=='off',principal:{id:principal.id,roles:principal.roles,scopes:principal.scopes}}:{...boot.capabilities,communication});
+          const communication=c1Explorer?{available:false,reason:'Private V11: disabled'}:await semantik.capabilities(); const bootStart=performance.now(); const boot=requestEngine.bootstrap(requestLenses,bootContext); observe('bootstrap_duration_ms',performance.now()-bootStart); boot.capabilities.sa=communication.available;
+          if(c1Explorer){boot.readingNotice={heading:'Private V11 · non canonical',text:'Candidate ≠ accepted. No publication. Labels from observed native/external resources only.'};boot.c1Private=true;boot.c1=requestEngine.pack.integration.c1;}
+          return send(url.pathname==='/api/bootstrap'?{...boot,communication,kristal:selectedKristal,v11Available:config.deploymentProfile==='local'&&Boolean(v11Reader?.principals?.has(principal.id)),koreographAvailable:!c1Explorer&&config.deploymentProfile==='local'&&principal.id!=='anonymous'&&process.env.KONSTELLATION_KOREOGRAPH!=='off',principal:{id:principal.id,roles:principal.roles,scopes:principal.scopes}}:{...boot.capabilities,communication});
         }
         if(req.method!=='POST') fail('NOT_FOUND','Endpoint introuvable.',404);
         if(url.pathname.startsWith('/api/sa')) requireScope(principal,'sa'); else requireScope(principal,'read');
@@ -298,17 +351,19 @@ export function createServer({
 
 if(process.argv[1]&&import.meta.url.startsWith('file:')&&fileURLToPath(import.meta.url)===path.resolve(process.argv[1])){
   const config=loadConfig();
-  const backendConfig=process.env.KONSTELLATION_BACKEND_CONFIG || null;
-  const pack=backendConfig?await loadIntegration(backendConfig):loadPack();
+  const c1Explorer=process.env.KONSTELLATION_C1_EXPLORER==='true';
+  const backendConfig=c1Explorer?null:(process.env.KONSTELLATION_BACKEND_CONFIG || null);
+  const pack=c1Explorer?readJson(path.join(ROOT,'data/neutral.pack.json')):backendConfig?await loadIntegration(backendConfig):loadPack();
   const selection=backendConfig?listIntegrationKristals(backendConfig):{selectable:false,defaultKristal:null,items:[]};
   const collection=selection.selectable?{
     ...selection, source:readJson(backendConfig).adapter,
     loadPack:(kristal)=>loadIntegrationKristal(backendConfig,kristal),
   }:null;
   const engine=new Engine(pack,{roles:(process.env.KONSTELLATION_ROLES||'public').split(','),...(process.env.KONSTELLATION_CURSOR_SECRET?{secret:process.env.KONSTELLATION_CURSOR_SECRET}:{})});
-  const semantik=new SemantikAdapter(process.env.KONSTELLATION_SA_CONFIG?readJson(process.env.KONSTELLATION_SA_CONFIG):null);
+  const semantik=new SemantikAdapter(!c1Explorer&&process.env.KONSTELLATION_SA_CONFIG?readJson(process.env.KONSTELLATION_SA_CONFIG):null);
+  if(process.env.KONSTELLATION_V11_CONFIG && !['127.0.0.1','::1','localhost'].includes(config.host)) fail('INVALID_CONFIG','Le lecteur V11 privé exige une adresse loopback.',500);
   const v11Reader=loadV11Config(process.env.KONSTELLATION_V11_CONFIG||null,config.deploymentProfile);
-  const server=createServer({engine,semantik,config,collection,v11Reader});
+  const server=createServer({engine,semantik,config,collection,v11Reader,c1Explorer});
   const shutdown=(signal)=>{log('info','shutdown_requested',{signal}); server.close(()=>process.exit(0)); setTimeout(()=>process.exit(1),5000).unref();};
   process.on('SIGTERM',()=>shutdown('SIGTERM')); process.on('SIGINT',()=>shutdown('SIGINT'));
   server.listen(config.port,config.host,()=>log('info','server_started',{host:config.host,port:config.port,profile:config.deploymentProfile}));
