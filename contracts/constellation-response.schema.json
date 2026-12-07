@@ -52,6 +52,10 @@
               "groupId": { "type": ["string", "null"], "maxLength": 300 }
             }
           },
+          "relationships": {
+            "type":"array", "maxItems":12,
+            "items":{"type":"object","additionalProperties":false,"required":["label","direction","assertionCount"],"properties":{"label":{"type":"string","minLength":1,"maxLength":500},"direction":{"enum":["incoming","outgoing"]},"assertionCount":{"type":"integer","minimum":1}}}
+          },
           "salience": {
             "type": "object",
             "additionalProperties": false,
@@ -86,6 +90,7 @@
         }
       }
     },
+    "meshPage": {"type":"object","additionalProperties":false,"required":["offset","limit","total"],"properties":{"offset":{"type":"integer","minimum":0},"limit":{"const":24},"total":{"type":"integer","minimum":0}}},
     "limit": { "type": "integer", "minimum": 3, "maximum": 25 },
     "totalCandidates": { "type": "integer", "minimum": 0 },
     "truncated": { "type": "boolean" }

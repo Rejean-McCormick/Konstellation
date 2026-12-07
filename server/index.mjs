@@ -13,9 +13,11 @@ import { authenticate, requireScope, issueSessionCookie, expireSessionCookie } f
 import { requestId, increment, observe, gauge, metricsSnapshot, log } from './observability.mjs';
 import { versionInfo } from './version.mjs';
 import { fleetForPrincipal, readFleetExport, readDiscoveryCatalog } from './integrations/fleet.mjs';
-import { loadV11Config, v11Catalog, v11View, v11Neighborhood, v11MeshPage, v11MeshNeighborhood, c1ExplorerFingerprint } from './integrations/kristal-v11.mjs';
+import { loadV11Config, v11Catalog, v11View, v11Neighborhood, v11MeshPage, v11MeshNeighborhood, v11MeshExplorerView, c1ExplorerFingerprint, v11ReferenceTargets } from './integrations/kristal-v11.mjs';
 import { publicKristalsProvider } from './public-kristals.mjs';
 import { projectC1Explorer, C1_LOCALES } from './integrations/c1-explorer-projection.mjs';
+import {referenceOf} from './integrations/c1-inter-kristal.mjs';
+import { meshContext, requireMeshContext, meshSearch, meshEntry, meshWindow, meshTotals, MESH_WINDOW } from './integrations/c1-mesh-explorer.mjs';
 
 export function loadLenses(engine, dir) {
   const configured = [];
@@ -139,8 +141,8 @@ export function createServer({
   // Same historical engine and Explorer; opt-in private source selection.
   // No automatic fallback to the demo if a native dataset is refused.
   const c1Items = (principal) => v11Catalog(v11Reader,principal,config.deploymentProfile).datasets.map(d=>({
-    id:d.id,label:d.title,available:!d.access_mode&&Boolean(v11Reader.datasets.find(x=>x.id===d.id)?.external),
-    ...(d.access_mode?{reason:'MESH : moteur paginé disponible uniquement dans le diagnostic V11.'}:{}),
+    id:d.id,label:d.title,available:Boolean(v11Reader.datasets.find(x=>x.id===d.id)?.external)&&(!d.access_mode||d.access_mode==='mesh-paged/1'),
+    ...(d.access_mode?{access_mode:d.access_mode}:{}),
   }));
   const c1Default = items => items.find(x=>x.id==='agriculture'&&x.available)?.id || items.find(x=>x.available)?.id;
   function c1Selection(req,principal){
@@ -258,6 +260,70 @@ export function createServer({
         }
         const c1Selected=c1Explorer?c1Selection(req,principal):null;
         const selectedKristal = c1Selected?c1Selected.id:requestedKristal(req);
+        if(c1Selected && req.method==='POST' && ['/api/c1/reference','/api/c1/reference-targets'].includes(url.pathname)){
+          if(!req.headers['content-type']?.startsWith('application/json'))fail('INVALID_QUERY','Content-Type application/json requis.',415);
+          const b=await body(req,8192);
+          if(!b||typeof b!=='object'||Array.isArray(b)||!/^KQ[1-9][0-9]*$/.test(b.id||'')||typeof b.id!=='string')fail('INVALID_QUERY','Identité native requise.',400);
+          const ds=v11Reader.datasets.find(d=>d.id===selectedKristal),{locale}=c1Selected;
+          let entity,source;
+          if(ds.large){
+            const mesh=await v11MeshExplorerView(v11Reader,principal,config.deploymentProfile,selectedKristal,locale);
+            requireMeshContext(b.context,meshContext(mesh,ds.external.sha,[principal.id,[...new Set(principal.roles||[])].sort()]));
+            entity=meshSearch(mesh,b.id,0).entities.find(e=>e.id===b.id);source=mesh.source;
+          }else{
+            const e=c1Runtime(principal,c1Selected).engine;
+            if(!e.scope(b.context).entityIds.has(b.id))fail('NOT_FOUND','Entité indisponible.',404);
+            entity=e.entities.get(b.id);source=e.pack.integration.c1.source;
+          }
+          const ref=referenceOf(entity,source,selectedKristal);
+          return send(url.pathname==='/api/c1/reference'?{reference:ref,publication_authorized:false}:v11ReferenceTargets(v11Reader,principal,config.deploymentProfile,ref,locale));
+        }
+        if(c1Selected && v11Reader.datasets.find(d=>d.id===selectedKristal)?.large){
+          // Same Explorer / ConstellationView. No global historical pack or implicit fallback.
+          if(!(req.method==='GET'&&url.pathname==='/api/bootstrap')&&!(req.method==='POST'&&['/api/c1/mesh/search','/api/constellation','/api/entity'].includes(url.pathname)))fail('NOT_FOUND','MESH : fonctionnalité non disponible en lecture paginée.',404);
+          const ds=v11Reader.datasets.find(d=>d.id===selectedKristal), {locale}=c1Selected;
+          const mesh=await v11MeshExplorerView(v11Reader,principal,config.deploymentProfile,selectedKristal,locale);
+          const context=meshContext(mesh,ds.external.sha,[principal.id,[...new Set(principal.roles||[])].sort()]);
+          const totals=meshTotals(mesh);
+          const names={fr:'Entités',en:'Entities',es:'Entidades',it:'Entità',fi:'Entiteetit',de:'Entitäten'};
+          const lensRef='type:kristal_entity',label=names[locale];
+          if(req.method==='GET'&&url.pathname==='/api/bootstrap'){
+            if(url.searchParams.has('readerPolicyRef')&&url.searchParams.get('readerPolicyRef')!==context.readerPolicyRef)fail('CONTEXT_UNAVAILABLE','Politique MESH inconnue.',409);
+            const entry=meshEntry(mesh,ds.title),sample=meshSearch(mesh,'',0).entities;
+            const entities=[...new Map([...(entry?[entry]:[]),...sample].map(e=>[e.id,e])).values()];
+            return send({version:versionInfo().version,title:ds.title,description:'MESH · V11 · bounded local exploration',synthetic:false,context,kristal:selectedKristal,
+              registry:{entityTypes:['kristal_entity'],relations:[]},lenses:[{id:lensRef,rootType:'kristal_entity',label:{fr:label,en:label},facets:[],pivots:[]}],entities,
+              presentation:{typeLabels:{kristal_entity:label},featuredTypes:[]},policies:[{ref:context.readerPolicyRef,id:'c1:private',label:'Private V11 · not evaluated',available:true,defaultPageSize:MESH_WINDOW}],
+              capabilities:{filters:false,pivots:false,evidence:true,adaptiveNavigation:false,packAdapter:'c1-v11-mesh-window',relations:{}},communication:{available:false,reason:'Private V11: disabled'},
+              c1Private:true,c1:{paged:true,identity_count:totals.identities,entity_count:totals.entities,assertion_count:totals.assertions,entrypoint:entry?{id:entry.id}:null,publication_authorized:false,canonical_admission:false},
+              v11Available:true,koreographAvailable:false,principal:{id:principal.id,roles:principal.roles,scopes:principal.scopes}});
+          }
+          if(req.method==='POST'&&['/api/c1/mesh/search','/api/constellation','/api/entity'].includes(url.pathname)){
+            if(!req.headers['content-type']?.startsWith('application/json'))fail('INVALID_QUERY','Content-Type application/json requis.',415);
+            const b=await body(req);if(!b||typeof b!=='object'||Array.isArray(b))fail('INVALID_QUERY','Objet JSON requis.');
+            requireMeshContext(b.context,context);
+            if(url.pathname==='/api/c1/mesh/search')return send({...meshSearch(mesh,b.q??'',b.offset),context,publication_authorized:false});
+            const graph=url.pathname==='/api/constellation',id=graph?b.focus?.id:b.id;
+            if(graph&&(b.focus?.kind!=='entity'||b.groupId||b.lensRef!==lensRef||b.c1Neighbors!==true))fail('INVALID_QUERY','MESH : exploration des concepts directs uniquement.',400);
+            const limit=graph?(b.limit??24):24;
+            if(graph&&(!Number.isInteger(limit)||limit<3||limit>25))fail('INVALID_QUERY','Nombre de satellites invalide.',400);
+            const w=meshWindow(mesh,id,b.meshOffset,ds.title);
+            let value;
+            if(w.pack){
+              const e=new Engine(w.pack,{roles:principal.roles||[],secret:engine.secret,maxOperations:engine.limits.maxOperations,deadlineMs:engine.limits.deadlineMs,cacheSize:4});
+              const localContext=e.context();
+              value=graph?e.constellation({context:localContext,focus:{kind:'entity',id},lensRef,groupId:null,limit,c1Neighbors:true},loadLenses(e,false)):e.entity(id,localContext);
+              if(!graph){value.relationLabels=Object.fromEntries(w.pack.registry.relations.map(r=>[r.id,r.label.fr]));value.entityLabels=Object.fromEntries(w.pack.entities.map(e=>[e.id,e.label]));}
+            }else{
+              value=graph?{schemaVersion:'0.1',context,focus:{kind:'entity',id},groupId:null,center:{id:`entity:${id}`,kind:'entity',label:w.entity.label,description:w.entity.description},satellites:[],limit,totalCandidates:0,truncated:false}:{entity:w.entity,assertions:[],sources:[],relationLabels:{}};
+            }
+            value={...value,...(graph?{context}:{}),meshPage:w.page};
+            if(graph)validate('constellation-response',value);
+            if(Buffer.byteLength(JSON.stringify(value),'utf8')>4_000_000)fail('V11_BUDGET_EXCEEDED','Voisinage MESH trop volumineux.',422);
+            return send(value);
+          }
+          fail('NOT_FOUND','MESH : fonctionnalité non disponible en lecture paginée.',404);
+        }
         const runtime = c1Selected?c1Runtime(principal,c1Selected):await runtimeFor(principal, selectedKristal);
         const requestEngine = runtime.engine;
         const requestLenses = runtime.lenses;

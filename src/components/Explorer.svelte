@@ -11,6 +11,7 @@
   import QueryTree from './QueryTree.svelte';
   import { readableCode, readableStatus } from '../lib/semantic-display.mjs';
   import ConstellationView from './ConstellationView.svelte';
+  import InterKristal from './InterKristal.svelte';
   import AdaptiveProjectionView from './AdaptiveProjectionView.svelte';
   let boot = null,
     query = null,
@@ -63,6 +64,16 @@
   let locale = 'fr';
   let c1Private=false;
   let c1FiltersOpen=false;
+  const meshWords={fr:['Voisinages paginés · recherche dans tout MESH · filtres globaux indisponibles','Assertions documentées','Précédente','Suivante','Validation initiale MESH : lecture et contrôle des sources en cours.'],en:['Paged neighborhoods · search across MESH · global filters unavailable','Documented assertions','Previous','Next','Initial MESH validation: reading and checking sources.'],es:['Entornos paginados · búsqueda en todo MESH · filtros globales no disponibles','Afirmaciones documentadas','Anterior','Siguiente','Validación inicial de MESH: lectura y control de fuentes.'],it:['Vicinati paginati · ricerca in tutto MESH · filtri globali non disponibili','Asserzioni documentate','Precedente','Successiva','Validazione iniziale MESH: lettura e verifica delle fonti.'],fi:['Sivutetut naapurustot · haku koko MESHistä · yleiset suodattimet eivät ole käytössä','Dokumentoidut väitteet','Edellinen','Seuraava','MESHin ensimmäinen validointi: lähteiden luku ja tarkistus.'],de:['Seitennachbarschaften · Suche in ganz MESH · globale Filter nicht verfügbar','Dokumentierte Aussagen','Zurück','Weiter','Erste MESH-Validierung: Quellen lesen und prüfen.']};
+  $: meshText=meshWords[locale]||meshWords.en;
+  $: meshMode=c1Private&&boot?.c1?.paged===true;
+  const meshSearchApi=(q,offset,signal)=>api('c1/mesh/search',{q,offset,context:query.context},signal);
+  async function inspectMesh(id,offset=0){
+    detailController?.abort();const controller=new AbortController();detailController=controller;selected=id;detail=null;detailBusy=true;
+    try{const value=await api('entity',{id,context:query.context,meshOffset:offset},controller.signal);if(detailController===controller&&selected===id)detail=value;}
+    catch(e){if(e.name!=='AbortError'&&detailController===controller)error=e.message;}
+    finally{if(detailController===controller)detailBusy=false;}
+  }
   const c1GraphText={
     fr:{open:'Explorer le graphe',sample:'Point de départ : entités de cette page. Choisis un concept pour afficher ses relations documentées.',detail:'Fiche et sources'},
     en:{open:'Explore the graph',sample:'Starting point: entities on this page. Choose a concept to see its documented relationships.',detail:'Details and sources'},
@@ -335,11 +346,15 @@
     navigationPlan = null;
     navigationRecipe = c1Private ? 'constellation' : 'catalogue';
     navigationPinned = c1Private;
-    if(c1Private){ view='constellation'; c1FiltersOpen=false; }
+    if(c1Private){
+      view='constellation'; c1FiltersOpen=false;
+      const entry=nextBoot.entities.find(e=>e.id===nextBoot.c1?.entrypoint?.id);
+      if(entry)constellationPath=[{focus:{kind:'entity',id:entry.id},groupId:null,label:entry.label}];
+    }
     currentCursor = null;
     syncDates();
   }
-  async function changeKristal(next) {
+  async function changeKristal(next, referenceTarget=null) {
     if (!kristalSelectable || !next || next === kristal || switchingKristal) return;
     const target = kristals.find((item) => item.id === next && item.available);
     if (!target) throw Error('Ce Kristal n’est pas disponible dans la collection.');
@@ -355,9 +370,20 @@
     kristal = next;
     try {
       const nextBoot = await api('bootstrap');
+      let targetReference=null;
+      if(referenceTarget){
+        const checked=await api('c1/reference',{context:nextBoot.context,id:referenceTarget.local_id});
+        targetReference=checked.reference;
+        if(!targetReference||!['dataset','namespace_id','graph_id','local_id','external_id','mapping_id','mapping_status','relation'].every(k=>targetReference[k]===referenceTarget[k]))throw Error('Référence de destination modifiée / Target reference changed.');
+      }
       initializeExploration(nextBoot);
       try { localStorage.setItem(c1Private?'konstellation.c1.kristal.v1':'konstellation.kristal.v1', kristal); } catch {}
       await run();
+      if(targetReference&&!error){
+        closeC1GraphDetail();
+        constellationPath=[{focus:{kind:'entity',id:targetReference.local_id},groupId:null,label:targetReference.label}];
+        view='constellation';navigationRecipe='constellation';navigationPinned=true;
+      }
       notice = `Kristal « ${target.label} » chargé.`;
     } catch (e) {
       kristal = previous;
@@ -460,6 +486,7 @@
     selectedIds = [];
   }
   async function run(cursor = null) {
+    if(boot?.c1?.paged){busy=false;return;}
     queryController?.abort();
     queryController = new AbortController();
     const signal = queryController.signal,
@@ -644,6 +671,11 @@
     openConstellation();
     await scrollToGraph();
   }
+  async function openReferenceTarget(target){
+    if(!c1Private||switchingKristal||busy||target.dataset===kristal)return;
+    await changeKristal(target.dataset,target);
+    if(!error)await scrollToGraph();
+  }
   function filterFor(id) {
     return query.selection.filters.find((f) => f.relation === id);
   }
@@ -711,6 +743,7 @@
   }
   async function navigateFromAstrolabe(entity) {
     if (!entity?.id || !entity?.type) return;
+    if(boot?.c1?.paged){closeC1GraphDetail();constellationPath=[{focus:{kind:'entity',id:entity.id},groupId:null,label:entity.label}];await scrollToGraph();return;}
     const next = clone(query);
     next.selection = { entityType: entity.type, ids: [entity.id], filters: [], links: [] };
     const nextLens = boot.lenses.find((l) => l.rootType === entity.type)?.id || 'type:' + entity.type;
@@ -978,7 +1011,7 @@
            {#if error}<p role="alert">{error}</p>{/if}
         </form>
       {:else}
-        <p>{error || ui(locale,'loading')}</p>
+        <p>{error || (c1Private&&kristal==='mesh-mesh-001'?meshText[4]:ui(locale,'loading'))}</p>
         {#if error}<button on:click={() => location.reload()}>Réessayer</button>{/if}
       {/if}
     </main>
@@ -1018,7 +1051,7 @@
           {/each}
         </div>
       </section>{/if}
-      {#if !technicalView}<Astrolabe {locale} entities={boot.entities.filter(entity => !technicalReaderView(boot, entity.type))} typeLabels={boot?.presentation?.typeLabels || {}} preferredType={boot.lenses.find(l => !technicalReaderView(boot,l.rootType))?.rootType || ''} corpusTitle={boot.title} graphFirst={c1Private} onNavigate={errorGuard(navigateFromAstrolabe)} />{/if}
+      {#if !technicalView && !switchingKristal}{#key routedKristal}<Astrolabe {locale} entities={boot.entities.filter(entity => !technicalReaderView(boot, entity.type))} typeLabels={boot?.presentation?.typeLabels || {}} preferredType={boot.lenses.find(l => !technicalReaderView(boot,l.rootType))?.rootType || ''} corpusTitle={boot.title} graphFirst={c1Private} onRemoteSearch={meshMode?meshSearchApi:null} onNavigate={errorGuard(navigateFromAstrolabe)} />{/key}{/if}
       {#if c1Private}<div class="language-fallback" role="note">{locale==='fr'?'Patrimoine privé · non canonique · publication interdite · les correspondances candidates ne sont pas acceptées.':'Private corpus · non-canonical · no publication · candidate mappings are not accepted.'} · {boot.c1?.identity_count} / {boot.c1?.assertion_count}</div>{/if}
       {#if boot.readingNotice && (!technicalView || technicalOpen)}<div class="demo-banner" role="note">
           <span class="tiny-star">✦</span><strong>{boot.readingNotice.heading}</strong><span>{boot.readingNotice.text}</span>
@@ -1121,6 +1154,7 @@
           ><span class="context-icon">◈</span><span
             ><small>{ui(locale,'perspective')}</small><select
               aria-label="Perspective"
+              disabled={meshMode||switchingKristal}
               value={lensId}
               on:change={(e) => changeLens(e.target.value)}
               >{#if !boot.lenses.some((l) => l.id === lensId)}<option value={lensId}
@@ -1133,6 +1167,7 @@
           ><span class="context-icon">◉</span><span
             ><small>{ui(locale,'policy')}</small><select
               aria-label="Politique de lecture"
+              disabled={meshMode||switchingKristal}
               value={query.context.readerPolicyRef}
               on:change={(e) => changePolicy(e.target.value)}
               >{#each boot.policies as p}<option value={p.ref} disabled={p.available === false}
@@ -1142,9 +1177,27 @@
           ></label
         >
         <div class="context-end">
-          <span>{technicalView ? boot.entities.filter(e => technicalReaderView(boot,e.type)).length : boot.entities.filter(e => !technicalReaderView(boot,e.type)).length} {ui(locale,'catalog')}</span>{#if showSource}<span class="version-pill">{ui(locale,'pinned')}</span>{/if}
+          <span>{meshMode ? boot.c1.entity_count : technicalView ? boot.entities.filter(e => technicalReaderView(boot,e.type)).length : boot.entities.filter(e => !technicalReaderView(boot,e.type)).length} {ui(locale,'catalog')}</span>{#if showSource}<span class="version-pill">{ui(locale,'pinned')}</span>{/if}
         </div>
       </section>
+      {#if switchingKristal}<p role="status">{kristal==='mesh-mesh-001'?meshText[4]:ui(locale,'loading')}</p>
+      {:else if meshMode}
+        <section id="c1-graph-actions" class="c1-graph-actions"><span>{meshText[0]}</span>{#if graphFocus?.focus?.kind==='entity'}<button class="button" on:click={()=>inspectMesh(graphFocus.focus.id)}>{graphText.detail} ↗</button>{/if}</section>
+        {#if graphFocus?.focus?.kind==='entity' && !graphFocus.groupId}
+          {#key `${routedKristal}:${graphFocus.focus.id}`}
+            <InterKristal {locale} disabled={busy||switchingKristal} lookup={(signal)=>api('c1/reference-targets',{context:query.context,id:graphFocus.focus.id},signal)} openTarget={openReferenceTarget}/>
+          {/key}
+        {/if}
+        <div class="workspace c1-wide"><section class="results-panel">
+          <ConstellationView {locale} rows={boot.entities.map(e=>({entityId:e.id}))} labels={labelMap} entities={entityMap} rootLabel={boot.title} context={query.context} lensRef={lensId} bind:path={constellationPath} privateGraph={true} meshPaged={true} bind:limit={satelliteLimit} onPathChange={closeC1GraphDetail} {authToken} kristal={routedKristal}/>
+          {#if selected}<section class="utility-panel" aria-label={graphText.detail}><div><h2>{detail?.entity?.label||graphFocus?.label||graphText.detail}</h2><button class="button" on:click={closeC1GraphDetail}>× {ui(locale,'close')}</button>
+            {#if detailBusy}<p role="status">{ui(locale,'loading')}</p>{:else if detail}<p>{meshText[1]} : {detail.meshPage.total ? detail.meshPage.offset+1 : 0}–{Math.min(detail.meshPage.offset+detail.meshPage.limit,detail.meshPage.total)} / {detail.meshPage.total}</p>
+              {#each detail.assertions as a}<div class="assertion-card"><p><strong>{detail.entityLabels?.[a.payload.subject]||detail.entity.label}</strong> → {detail.relationLabels?.[a.payload.relation]||ui(locale,'entity')} → <strong>{a.payload.c1NativeAssertion?.object?.kind==='entity' ? (detail.entityLabels?.[a.payload.value]||ui(locale,'entity')) : String(a.payload.value)}</strong></p><p>{a.payload.sourceRefs.map(id=>detail.sources.find(s=>s.id===id)?.title||id).join(' · ')}</p><details><summary>V11 · KA / KP / KS</summary><pre>{JSON.stringify(a.payload.c1NativeAssertion,null,2)}</pre></details></div>{:else}<p>{ui(locale,'noVisibleAssertion')}</p>{/each}
+              <details><summary>IDs · KQ / Q</summary><p>{detail.entity.description}</p></details>
+              <div class="constellation-footer"><button class="button" disabled={!detail.meshPage.offset} on:click={()=>inspectMesh(selected,Math.max(0,detail.meshPage.offset-detail.meshPage.limit))}>← {meshText[2]}</button><button class="button" disabled={detail.meshPage.offset+detail.meshPage.limit>=detail.meshPage.total} on:click={()=>inspectMesh(selected,detail.meshPage.offset+detail.meshPage.limit)}>{meshText[3]} →</button></div>
+            {/if}</div></section>{/if}
+        </section></div>
+      {:else}
       {#if technicalView}<section class="technical-reader-notice" data-technical-view="true" aria-label={locale === 'fr' ? 'Vue technique' : 'Technical view'}>
         <div><h2>{locale === 'fr' ? 'Exploration des connaissances non disponible dans cette perspective' : 'Knowledge exploration is unavailable in this perspective'}</h2>
           <p>{locale === 'fr' ? 'Le lecteur expose ici des états, des artefacts ou des métadonnées. Choisissez une autre perspective si elle est disponible, ou un autre Kristal. Koreograph ne transforme pas ces éléments en connaissances du domaine.' : 'This reader exposes states, artifacts or metadata here. Choose another perspective if available, or another Kristal. Koreograph does not turn these elements into domain knowledge.'}</p></div>
@@ -1169,6 +1222,13 @@
           <button class="button" data-testid="c1-graph-detail" on:click={() => inspect(graphFocus.focus.id)}>{graphText.detail} ↗</button>
         {/if}
       </div>{/if}
+      {#if c1Private && view==='constellation'}
+        {#if graphFocus?.focus?.kind==='entity' && !graphFocus.groupId}
+          {#key `${routedKristal}:${graphFocus.focus.id}`}
+            <InterKristal {locale} disabled={busy||switchingKristal} lookup={(signal)=>api('c1/reference-targets',{context:query.context,id:graphFocus.focus.id},signal)} openTarget={openReferenceTarget}/>
+          {/key}
+        {/if}
+      {/if}
       <div class="workspace" class:c1-wide={c1Private&&!c1FiltersOpen}>
         {#if !c1Private || c1FiltersOpen}<aside class="filters-panel" aria-label="Filtres">
           <div class="panel-heading">
@@ -1390,7 +1450,7 @@
                     <button on:click={() => { search = ''; navigateFromAstrolabe(item.entity); }}>
                       <small>{entityTypeLabel(item.entity)}</small>
                       <strong>{displayEntityLabel(item.entity)}</strong>
-                      {#if item.entity.description}<span>{item.entity.description}</span>{/if}
+                      {#if item.entity.description && !c1Private}<span>{item.entity.description}</span>{/if}
                     </button>
                   {/each}
                 </div>
@@ -1438,6 +1498,7 @@
                 context={query.context}
                 lensRef={lensId}
                 bind:path={constellationPath}
+                privateGraph={c1Private}
                 bind:limit={satelliteLimit}
                 onPathChange={() => { if(c1Private)closeC1GraphDetail(); }}
                 koreographEnabled={boot?.koreographAvailable === true && !fleetView && !technicalView && !switchingKristal}
@@ -1484,7 +1545,7 @@
                           .join('')}</span
                       ><span class="entity-copy"
                         ><strong>{labelMap[row.entityId] || entity?.label || row.entityId}</strong><small
-                          >{entity?.description || typeLabel(entity?.type)}</small
+                          >{(c1Private ? typeLabel(entity?.type) : entity?.description) || typeLabel(entity?.type)}</small
                         ></span
                       ></button
                     >
@@ -1535,7 +1596,7 @@
             <div class="inspector-hero">
               <div class="entity-avatar large">{(labelMap[selected] || '?').slice(0, 1)}</div>
               <h2>{labelMap[selected]}</h2>
-              <p>{entityMap[selected]?.description}</p>
+              {#if c1Private}<details><summary>IDs · KQ / Q</summary><p>{entityMap[selected]?.description}</p></details>{:else}<p>{entityMap[selected]?.description}</p>{/if}
             </div>
             {#if detailBusy}<p>Lecture des assertions…</p>{:else if detail}<div
                 class="inspector-pivots"
@@ -1608,6 +1669,7 @@
                 </div>{:else}<p>{ui(locale,'noVisibleAssertion')}</p>{/each}{/if}
           </aside>{/if}
       </div>
+      {/if}
       {/if}
       <footer class="page-footer">
         <span class="footer-brand"><img src="/brand-logo.svg" alt="" aria-hidden="true" />{ui(locale,'footerBrand')}</span><span>{ui(locale,'footerDetails')}</span>

@@ -15,11 +15,24 @@ test('mixed object types are separated in the derived registry only',()=>{
  const p=projectC1Explorer(fixture(),'fr','Agriculture');assert.deepEqual(p.registry.relations.map(r=>r.id),['KP1:entity','KP1:string']);assert.equal(p.assertions[1].originalPredicate,'KP1');assert.equal(p.assertions[1].value,'observed');assert.equal(p.entities[1].label,'micro-irrigation [EN]');assert.equal(p.assertions[0].qualifiers[0].object.value,'2020-01-01');
 });
 test('native direct term takes precedence; missing never invented',()=>{
- const v=fixture();v.presentation[0].lexical={status:'direct',term:'water management',effective_locale:'en',layer_id:'l'};v.requested_locale='en';v.external_requested_locale='en';v.presentation[0].external_observation.term='other';v.presentation[0].external_observation.locale='en';v.coverage_counts={direct:1,fallback:0,missing:3};delete v.presentation[1].external_observation.term;const p=projectC1Explorer(v,'en','Agriculture');assert.equal(p.entities[0].label,'water management');assert.equal(p.entities[1].label,'KQ2');
+ const v=fixture();v.presentation[0].lexical={status:'direct',term:'water management',effective_locale:'en',layer_id:'l'};v.requested_locale='en';v.external_requested_locale='en';v.presentation[0].external_observation.term='other';v.presentation[0].external_observation.locale='en';v.coverage_counts={direct:1,fallback:0,missing:3};delete v.presentation[1].external_observation.term;const p=projectC1Explorer(v,'en','Agriculture');assert.equal(p.entities[0].label,'water management');assert.equal(p.entities[1].label,'Entity 2 (no label)');assert.equal(p.entities[1].c1Presentation.selected,null);assert(p.entities[1].aliases.includes('KQ2'));assert.equal(p.entities[1].id,'KQ2');
 });
 test('rejects unverified profiles, wrong language and duplicates',()=>{
  const v=fixture();assert.throws(()=>projectC1Explorer({...v,publication_authorized:true},'fr','x'));assert.throws(()=>projectC1Explorer(v,'de','x'));assert.throws(()=>projectC1Explorer({...v,assertions:[...v.assertions,v.assertions[0]]},'fr','x'));assert.throws(()=>projectC1Explorer({...v,assertions:[{...v.assertions[0],object:{kind:'literal',datatype:'integer',value:9007199254740992}}]},'fr','x'));
 });
 test('existing structural profiler and planner consume projection without a new explorer',()=>{
  const p=projectC1Explorer(fixture(),'fr','Agriculture');const profiler=new StructuralProfiler(p);const plan=buildNavigationPlan({profiler,query:{selection:{entityType:'kristal_entity'}},lens:{id:'type:kristal_entity',label:{fr:'Entités'}}});assert(plan.views.some(v=>v.id==='catalogue'));assert(plan.views.some(v=>v.id==='constellation'));
+});
+
+test('missing terms and source references are presentation-only, stable and localized',()=>{
+ const v=fixture();v.presentation[0].external_observation.term='KQ1';delete v.presentation[2].external_observation.term;
+ v.assertions[0].sources=['KS90','KS10'];
+ const p=projectC1Explorer(v,'fr','Agriculture');
+ assert.equal(p.entities[0].label,'Entité 1 (sans libellé)');assert.equal(p.entities[0].c1Presentation.selected,null);
+ assert.equal(p.entities[0].c1Presentation.external_observation.term,'KQ1');
+ assert.equal(p.registry.relations[0].label.fr,'Relation 1 (sans libellé) [entity]');
+ assert.deepEqual(p.sources,[{id:'KS10',title:'Réf. source 1'},{id:'KS90',title:'Réf. source 2'}]);
+ assert.deepEqual(p.assertions[0].sourceRefs,['KS90','KS10']);assert.deepEqual(p.assertions[0].c1NativeAssertion,v.assertions[0]);
+ const es=fixture();es.external_requested_locale='es';es.presentation[0].external_observation.term='Q1';es.assertions[0].sources=['KS90','KS10'];
+ const q=projectC1Explorer(es,'es','Agriculture');assert.equal(q.entities[0].label,'Entidad 1 (sin etiqueta)');assert.equal(q.sources[0].id,p.sources[0].id);assert.equal(q.sources[0].title,'Ref. fuente 1');
 });

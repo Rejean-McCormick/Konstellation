@@ -17,6 +17,7 @@ const execFileAsync=promisify(execFile);
 import {fail} from '../errors.mjs';
 import {requireKristalV11ReadView} from './kristal-v11-envelope.mjs';
 import {attachPrivateExternal} from './c1-private-external.mjs';
+import {matchingDeclarations,sharedReferenceResult} from './c1-inter-kristal.mjs';
 
 const PINNED_SCRIPT_SHA256='6c94ffd8f8f9619d17afcd0548037d95fda40e93b6ade6bc43e36d1edd27bba1';
 const PINNED_FRAMEWORK_PIN_SHA256='cdb7df8e63ea609c3cda368de012e210f7a07e0d4d86c315ac0059ae996a030e';
@@ -173,6 +174,10 @@ async function largeView(reader,principal,profile,id,locale){
   }
   return ds.cache.display;
 }
+// Internal only: never send this complete display through HTTP.
+export async function v11MeshExplorerView(reader,principal,profile,id,locale){
+  return largeView(reader,principal,profile,id,locale);
+}
 export async function v11MeshPage(reader,principal,profile,id,locale,query,offset){
   return meshPage(await largeView(reader,principal,profile,id,locale),id,query,offset);
 }
@@ -204,4 +209,23 @@ export function c1ExplorerFingerprint(reader,principal,profile,id,locale){
     layers.push([rel,sha(fs.readFileSync(checkedFile(file)))]);
   }
   return {key:JSON.stringify([id,locale,hashes,ds.external.sha,layers]),hashes,ds};
+}
+
+// On demand only. Hash-check the pinned declarations; do not load or project
+// every target graph. The destination is still subject to full normal validation.
+export function v11ReferenceTargets(reader,principal,profile,source,locale){
+  requireLocalAccess(reader,principal,profile);
+  if(!source)return sharedReferenceResult(null,[]);
+  const targets=[];
+  for(const ds of reader.datasets){
+    if(ds.id===source.dataset||!ds.external||!ds.locales.includes(locale))continue;
+    const max=ds.large?32_000_000:16_000_000;
+    const sideBytes=fs.readFileSync(checkedFile(ds.external.file,max));
+    if(sha(sideBytes)!==ds.external.sha)fail('V11_VALIDATION_FAILED','Observations externes modifiées.',422);
+    const side=JSON.parse(sideBytes);
+    const cwBytes=fs.readFileSync(checkedFile(ds.inputs.crosswalk,ds.large?64_000_000:16_000_000));
+    if(sha(cwBytes)!==side.hashes?.crosswalk)fail('V11_VALIDATION_FAILED','Crosswalk modifié.',422);
+    targets.push(...matchingDeclarations(source,ds,side,JSON.parse(cwBytes)));
+  }
+  return sharedReferenceResult(source,targets);
 }

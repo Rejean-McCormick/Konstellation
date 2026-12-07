@@ -2,6 +2,7 @@ import { canonical, compare } from '../pack.mjs';
 import { fail, validate } from '../contracts.mjs';
 import { NavigationIndex } from './index.mjs';
 import { rankCandidates } from './salience.mjs';
+import { c1DirectCandidates } from './c1-entry-neighbors.mjs';
 
 const titleCase = (s) =>
   String(s || '')
@@ -329,6 +330,7 @@ function cleanCandidate(c) {
     count: c.count ?? null,
     target: c.target,
     salience: c.salience,
+    ...(c.relationships ? {relationships:c.relationships} : {}),
     evidence: {
       assertionCount: c.evidence?.assertionRefs?.length || 0,
       entityCount: c.evidence?.entityRefs?.length || 0,
@@ -347,9 +349,11 @@ export function projectConstellation(engine, state, lenses, request) {
     fail('INVALID_QUERY', 'Le nombre de satellites doit être compris entre 3 et 25.');
   const index = new NavigationIndex(engine, state);
   const center = resolveFocus(engine, index, request.focus);
-  const groups = automaticGroupDefinitions(engine, index, request.focus, lens);
+  const direct = engine.pack.integration?.adapter === 'c1-v11-private-explorer' && request.c1Neighbors === true && request.focus.kind === 'entity' && !request.groupId;
+  const groups = direct ? [] : automaticGroupDefinitions(engine, index, request.focus, lens);
   let candidates;
-  if (request.groupId) {
+  if (direct) candidates = c1DirectCandidates(engine,index,request.focus.id);
+  else if (request.groupId) {
     const group = groups.find((g) => g.id === request.groupId);
     if (!group) fail('NOT_FOUND', 'Groupe de constellation indisponible.', 404);
     candidates = contentForGroup(engine, index, request.focus, group);
