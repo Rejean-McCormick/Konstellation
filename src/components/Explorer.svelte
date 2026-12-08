@@ -62,7 +62,19 @@
     selectedIds = [],
     constellationPath = [],
     satelliteLimit = 8;
-  let locale = 'fr';
+  let locale = 'en';
+  // Browser language is a presentation preference, not a knowledge locale admission.
+  function supportedUiLocale(value, allowed) {
+    if (typeof value !== 'string') return null;
+    const tag=value.trim().toLowerCase();
+    if (!/^[a-z]{2,3}(?:-[a-z0-9]{1,8})*$/.test(tag)) return null;
+    return allowed.includes(tag) ? tag : allowed.includes(tag.split('-')[0]) ? tag.split('-')[0] : null;
+  }
+  function resolveBrowserUi(requested, saved, browserLanguages, browserLanguage, allowed) {
+    const preferences=[requested,saved,...(Array.isArray(browserLanguages)?browserLanguages:[]),browserLanguage];
+    for(const value of preferences) { const locale=supportedUiLocale(value,allowed); if(locale) return locale; }
+    return 'en';
+  }
   let c1Private=false;
   let c1FiltersOpen=false;
   const meshWords={fr:['Voisinages paginés · recherche dans tout MESH · filtres globaux indisponibles','Assertions documentées','Précédente','Suivante','Validation initiale MESH : lecture et contrôle des sources en cours.'],en:['Paged neighborhoods · search across MESH · global filters unavailable','Documented assertions','Previous','Next','Initial MESH validation: reading and checking sources.'],es:['Entornos paginados · búsqueda en todo MESH · filtros globales no disponibles','Afirmaciones documentadas','Anterior','Siguiente','Validación inicial de MESH: lectura y control de fuentes.'],it:['Vicinati paginati · ricerca in tutto MESH · filtri globali non disponibili','Asserzioni documentate','Precedente','Successiva','Validazione iniziale MESH: lettura e verifica delle fonti.'],fi:['Sivutetut naapurustot · haku koko MESHistä · yleiset suodattimet eivät ole käytössä','Dokumentoidut väitteet','Edellinen','Seuraava','MESHin ensimmäinen validointi: lähteiden luku ja tarkistus.'],de:['Seitennachbarschaften · Suche in ganz MESH · globale Filter nicht verfügbar','Dokumentierte Aussagen','Zurück','Weiter','Erste MESH-Validierung: Quellen lesen und prüfen.']};
@@ -92,6 +104,11 @@
     if(c1Private&&!c1Locales.includes(value))return;
     if(value===locale)return;
     setLocale(value);
+    // A deliberate selection supersedes an explicit URL preference on reload.
+    const nextUrl=new URL(window.location.href);
+    if(nextUrl.searchParams.has('ui'))nextUrl.searchParams.set('ui',locale);
+    if(nextUrl.searchParams.has('ku3_locale') && c1Private)nextUrl.searchParams.set('ku3_locale',locale);
+    window.history.replaceState(window.history.state,'',nextUrl.toString());
     // A private runtime is pinned to one display locale. Reopen the same
     // dataset with a new context; no stale query/cursor crosses the boundary.
     if(c1Private)location.reload();
@@ -105,10 +122,10 @@
   }
   $: if (fleetView) technicalOpen = false;
 
-  function setLocale(value) {
+  function setLocale(value, remember = true) {
     locale = normalizeLocale(value);
     if (typeof document !== 'undefined') document.documentElement.lang = locale;
-    try { localStorage.setItem('konstellation.locale.v1', locale); } catch {}
+    if(remember) { try { localStorage.setItem('konstellation.locale.v1', locale); } catch {} }
   }
   const typeLabels = {};
   function humanizeType(value) {
@@ -895,16 +912,30 @@
   }
   onMount(() => {
     let alive = true;
-    try { setLocale(localStorage.getItem('konstellation.locale.v1') || 'fr'); } catch { setLocale('fr'); }
+    let savedLocale=null;
+    try { savedLocale=localStorage.getItem('konstellation.locale.v1'); } catch {}
+    const requestedLocale=new URLSearchParams(window.location.search).get('ui');
+    const initialLocale=allowed=>resolveBrowserUi(requestedLocale,savedLocale,navigator.languages,navigator.language,allowed);
+    setLocale(initialLocale(LOCALES),false);
     (async () => {
       try {
         authToken = sessionStorage.getItem('konstellation.auth.token') || '';
         const collection = await api('kristals');
         c1Private=collection.c1Private===true;
-        if(c1Private&&!c1Locales.includes(locale))setLocale('fr');
+        if(c1Private)setLocale(initialLocale(c1Locales),false);
         kristalSelectable = Boolean(collection.selectable);
         selectionRequired = Boolean(collection.requiresSelection);
         kristals = Array.isArray(collection.items) ? collection.items : [];
+        const ku3Params = new URLSearchParams(location.search);
+        const ku3Id = ku3Params.get('ku3_focus') || '';
+        const ku3Dataset = ku3Params.get('ku3_dataset') || '';
+        const ku3Graph = ku3Params.get('ku3_graph') || '';
+        const ku3Locale = ku3Params.get('ku3_locale') || '';
+        const ku3Target = c1Private && ['127.0.0.1','localhost'].includes(location.hostname) &&
+          /^KQ[1-9][0-9]*$/.test(ku3Id) && /^[a-f0-9]{64}$/.test(ku3Graph) &&
+          c1Locales.includes(ku3Locale) && kristals.some(item=>item.id===ku3Dataset && item.available);
+        if(ku3Target){setLocale(supportedUiLocale(requestedLocale,c1Locales)||ku3Locale,false);selectionRequired=false;}
+
         if (kristalSelectable) {
           let remembered = '';
           try { remembered = localStorage.getItem(c1Private?'konstellation.c1.kristal.v1':'konstellation.kristal.v1') || ''; } catch {}
@@ -912,6 +943,7 @@
             ? remembered
             : collection.current || collection.defaultKristal || kristals.find((item) => item.available)?.id || '';
         }
+        if(ku3Target)kristal=ku3Dataset;
         // Neutral local selection works even when an optional Manager fleet export is missing.
         // Only explicitly configured, readable entries from /api/kristals are shown.
         if (selectionRequired) {
@@ -963,6 +995,27 @@
           }
         } else if (!selectionRequired) await run();
         else busy = false;
+        if(ku3Target && !error && query?.context){
+          try {
+            // Existing authenticated API verifies dataset, exact graph and local identity.
+            const card=await api('c1/knowledge',{context:query.context,id:ku3Id});
+            if(card?.id!==ku3Id || card.graph_sha256!==ku3Graph || card.publication_authorized!==false)throw Error('KU3 scope');
+            fleetView=false;
+            if(boot?.c1?.paged){
+              const hits=await meshSearchApi(ku3Id,0);
+              const match=hits.entities?.find(x=>x.id===ku3Id);
+              if(!match)throw Error('KU3 mesh identity');
+              await navigateFromAstrolabe(match);
+            }else{
+              await tick();
+              if(!entityMap[ku3Id])throw Error('KU3 identity');
+              await focusC1Graph(ku3Id);
+            }
+            const clean=new URL(location.href);
+            for(const k of ['ku3_dataset','ku3_focus','ku3_graph','ku3_locale'])clean.searchParams.delete(k);
+            window.history.replaceState(null,'',clean);
+          }catch(e){error=({"de":"Das Suchziel konnte nicht geprüft werden.","en":"The search destination could not be verified.","es":"No se pudo verificar el destino de búsqueda.","fi":"Hakukohdetta ei voitu varmistaa.","fr":"La destination de recherche n’a pas pu être vérifiée.","it":"Impossibile verificare la destinazione della ricerca."})[locale];}
+        }
       } catch (e) {
         authRequired = e.status === 401;
         error = authRequired ? '' : e.message;
