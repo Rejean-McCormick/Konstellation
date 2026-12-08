@@ -1,3 +1,7 @@
+// GENERATED from Kristal-Interface candidate; edit the Kristal, not these tables.
+// namespace: urn:koa:kristal:interface:konstellation:pilot-20261207
+// graph SHA256: 9b18625106062c34f6487f1afee321aca844e1b8434421638eedc6286a6b9da1; candidate SHA256: fdbba34e7d9e8509301e7563e12a686fc4afbcc24c0aaf31f7c5b1323ff80d2a
+// Editorial candidate projection; not diK lexical admission or publication authorization.
 // UI-only editorial finishing layer for the 14 agreed locales. Not a diK realization.
 // Must never rewrite Kristal entity IDs, labels, relationships, evidence or policy descriptions.
 import { ui as uiBase, normalizeLocale } from './i18n.mjs';

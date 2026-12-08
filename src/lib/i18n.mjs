@@ -1,7 +1,26 @@
+// GENERATED from Kristal-Interface candidate; edit the Kristal, not these tables.
+// namespace: urn:koa:kristal:interface:konstellation:pilot-20261207
+// graph SHA256: 9b18625106062c34f6487f1afee321aca844e1b8434421638eedc6286a6b9da1; candidate SHA256: fdbba34e7d9e8509301e7563e12a686fc4afbcc24c0aaf31f7c5b1323ff80d2a
+// Editorial candidate projection; not diK lexical admission or publication authorization.
 // Interface translations are provisional editorial UI copy, NOT certified diK lexical realizations.
 // Canonical IDs, claims, reader policies, assertions and provenance are never translated.
 export const LOCALES = Object.freeze(["en", "fr", "es", "de", "nl", "sv", "da", "no", "nn", "fi", "et", "af", "it", "pt"]);
-export const LANGUAGE_NAMES = Object.freeze({"en": "English", "fr": "Français", "es": "Español", "de": "Deutsch", "nl": "Nederlands", "sv": "Svenska", "da": "Dansk", "no": "Norsk bokmål", "nn": "Norsk nynorsk", "fi": "Suomi", "et": "Eesti", "af": "Afrikaans", "it": "Italiano", "pt": "Português"});
+export const LANGUAGE_NAMES = Object.freeze({
+  "en": "English",
+  "fr": "Français",
+  "es": "Español",
+  "de": "Deutsch",
+  "nl": "Nederlands",
+  "sv": "Svenska",
+  "da": "Dansk",
+  "no": "Norsk bokmål",
+  "nn": "Norsk nynorsk",
+  "fi": "Suomi",
+  "et": "Eesti",
+  "af": "Afrikaans",
+  "it": "Italiano",
+  "pt": "Português"
+});
 export const UI = Object.freeze({
   "en": {
     "language": "Language",

@@ -1,3 +1,11 @@
+<!-- koa-c1-docs-20261207:begin -->
+## 2026-12-07 — Consolidation locale et documentation (sans changement de version)
+
+- L’explorateur historique prend en charge la lecture native privée v11, MESH paginé et le passage par références déclarées.
+- [Mode d’emploi IA, preuves et limites](docs/ai/USAGE_C1.md).
+- Les qualifications indépendantes et autorisations de publication ne sont pas acquises.
+<!-- koa-c1-docs-20261207:end -->
+
 ## Unreleased — Koreograph local preview
 
 - Add optional replay in Constellation with Script, Kapture, Auto and private SVG, HTML, PNG and video exports.

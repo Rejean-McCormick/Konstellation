@@ -1,5 +1,6 @@
 <script>
   import { onMount, tick } from 'svelte';
+  import KnowledgeCard from './KnowledgeCard.svelte';
   import Communication from './Communication.svelte';
   import KompilerPanel from './KompilerPanel.svelte';
   import MyKristals from './MyKristals.svelte';
@@ -992,9 +993,10 @@
       <button on:click={() => (showSource = !showSource)}>{ui(locale,'about')}</button>
     </nav>
     <label class="language-switch" for="konstellation-language">
-      <span>{ui(locale,'language')}</span>
-      <select id="konstellation-language" aria-label={ui(locale,'language')} value={locale} disabled={switchingKristal || busy} on:change={(e) => chooseLocale(e.currentTarget.value)}>
-        {#each (c1Private?c1Locales:LOCALES) as language}<option value={language}>{LANGUAGE_NAMES[language]}</option>{/each}
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18M5 7.5h14M5 16.5h14"/></svg>
+      <strong lang="en">Language</strong>
+      <select id="konstellation-language" aria-label={'Language · '+ui(locale,'language')} value={locale} disabled={switchingKristal || busy} on:change={(e) => chooseLocale(e.currentTarget.value)}>
+        {#each (c1Private?c1Locales:LOCALES) as language}<option lang={language} value={language}>{LANGUAGE_NAMES[language]}</option>{/each}
       </select>
     </label>
     <span class="local-indicator"><i></i> {boot?.principal ? ui(locale,'connected') : (authRequired ? ui(locale,'private') : ui(locale,'loading'))}{#if boot?.principal && boot.principal.id !== 'local-user'} <button class="logout-link" type="button" on:click={signOut}>{ui(locale,'logout')}</button>{/if}</span>
@@ -1598,6 +1600,9 @@
               <h2>{labelMap[selected]}</h2>
               {#if c1Private}<details><summary>IDs · KQ / Q</summary><p>{entityMap[selected]?.description}</p></details>{:else}<p>{entityMap[selected]?.description}</p>{/if}
             </div>
+            {#if c1Private && detail && !detailBusy && query?.context && /^KQ[1-9][0-9]*$/.test(selected||'')}
+              {#key JSON.stringify([kristal,locale,selected,query.context])}<KnowledgeCard {locale} lookup={(signal)=>api('c1/knowledge',{id:selected,context:query.context},signal)}/>{/key}
+            {/if}
             {#if detailBusy}<p>Lecture des assertions…</p>{:else if detail}<div
                 class="inspector-pivots"
               >

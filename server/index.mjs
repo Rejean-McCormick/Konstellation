@@ -1,3 +1,4 @@
+import {cardFor,readSettings} from './integrations/c1-knowledge-v2.mjs';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -260,7 +261,7 @@ export function createServer({
         }
         const c1Selected=c1Explorer?c1Selection(req,principal):null;
         const selectedKristal = c1Selected?c1Selected.id:requestedKristal(req);
-        if(c1Selected && req.method==='POST' && ['/api/c1/reference','/api/c1/reference-targets'].includes(url.pathname)){
+        if(c1Selected && req.method==='POST' && ['/api/c1/reference','/api/c1/reference-targets','/api/c1/knowledge'].includes(url.pathname)){
           if(!req.headers['content-type']?.startsWith('application/json'))fail('INVALID_QUERY','Content-Type application/json requis.',415);
           const b=await body(req,8192);
           if(!b||typeof b!=='object'||Array.isArray(b)||!/^KQ[1-9][0-9]*$/.test(b.id||'')||typeof b.id!=='string')fail('INVALID_QUERY','Identité native requise.',400);
@@ -276,6 +277,11 @@ export function createServer({
             entity=e.entities.get(b.id);source=e.pack.integration.c1.source;
           }
           const ref=referenceOf(entity,source,selectedKristal);
+          if(url.pathname==='/api/c1/knowledge'){
+            if(config.deploymentProfile!=='local'||principal.id!=='local-user'||!['127.0.0.1','::1','::ffff:127.0.0.1'].includes(remote))fail('ACCESS_DENIED','Local knowledge only.',403);
+            const settings=readSettings();if(!settings)fail('NOT_FOUND','Knowledge projection not configured.',404);
+            return send(cardFor(settings,selectedKristal,entity,source,ref,locale));
+          }
           return send(url.pathname==='/api/c1/reference'?{reference:ref,publication_authorized:false}:v11ReferenceTargets(v11Reader,principal,config.deploymentProfile,ref,locale));
         }
         if(c1Selected && v11Reader.datasets.find(d=>d.id===selectedKristal)?.large){
