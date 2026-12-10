@@ -11,6 +11,7 @@ import { loadPack, readJson } from './pack.mjs';
 import { ROOT, AppError, fail, validate } from './contracts.mjs';
 import { loadConfig, cspFor } from './config.mjs';
 import { authenticate, requireScope, issueSessionCookie, expireSessionCookie } from './auth.mjs';
+import {readerRoute,isKnowledgeRoute} from './integrations/ku5_private_route.mjs';
 import { requestId, increment, observe, gauge, metricsSnapshot, log } from './observability.mjs';
 import { versionInfo } from './version.mjs';
 import { fleetForPrincipal, readFleetExport, readDiscoveryCatalog } from './integrations/fleet.mjs';
@@ -172,6 +173,7 @@ export function createServer({
     const context=selectedEngine.context();selectedEngine.scope(context);selectedEngine.visibleProfiler(context);
     const runtime={engine:selectedEngine,lenses:selectedLenses};c1Cache={key,runtime};return runtime;
   }
+  const ku5fRoute=readerRoute('kon'); // KU5-F explicit opt-in
   const server = http.createServer(async (req,res) => {
     const started=performance.now(); const rid=requestId(req.headers['x-request-id']);
     res.setHeader('X-Request-ID',rid); res.setHeader('X-Content-Type-Options','nosniff'); res.setHeader('Referrer-Policy','no-referrer'); res.setHeader('X-Frame-Options','DENY'); res.setHeader('Permissions-Policy','camera=(), microphone=(), geolocation=(), payment=(), usb=()'); res.setHeader('Cross-Origin-Opener-Policy','same-origin'); res.setHeader('Cross-Origin-Resource-Policy','same-origin'); res.setHeader('X-Permitted-Cross-Domain-Policies','none'); res.setHeader('Content-Security-Policy',cspFor(config));
@@ -211,6 +213,13 @@ export function createServer({
         }
         principal = authenticate(req, config);
         if(!allowRate(`${remote}|${principal.id}`)) fail('RATE_LIMITED','Trop de requêtes.',429);
+        if(isKnowledgeRoute(url.pathname)) {
+          if(process.env.KOA_KU5F_ENABLE!=='1'||config.deploymentProfile!=='local') fail('NOT_FOUND','Consultation locale indisponible.',404);
+          requireScope(principal,'read');
+          const catalog=v11Catalog(v11Reader,principal,config.deploymentProfile);
+          try {return send(await ku5fRoute.handle(req,url.pathname,{config,principal,catalog,v11Reader}));}
+          catch(e){return send({error:{code:e.code||'KNOWLEDGE_UNAVAILABLE'}},e.status||503);}
+        }
         if(req.method==='GET' && url.pathname==='/api/metrics') { requireScope(principal,'metrics'); return send(metricsSnapshot()); }
         if(req.method==='GET' && url.pathname==='/api/fleet') {
           requireScope(principal,'read');
@@ -418,6 +427,7 @@ export function createServer({
   });
   server.requestTimeout=10000; server.headersTimeout=12000;
   server.on('close',()=>log('info','server_closed'));
+  server.on('close',()=>ku5fRoute.close()); // KU5-F lifecycle
   return server;
 }
 
