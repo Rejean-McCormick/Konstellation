@@ -12,6 +12,7 @@ import { ROOT, AppError, fail, validate } from './contracts.mjs';
 import { loadConfig, cspFor } from './config.mjs';
 import { authenticate, requireScope, issueSessionCookie, expireSessionCookie } from './auth.mjs';
 import {readerRoute,isKnowledgeRoute} from './integrations/ku5_private_route.mjs';
+import {serveKU6UI,isKU6UI} from './integrations/ku6e_private_ui.mjs';
 import { requestId, increment, observe, gauge, metricsSnapshot, log } from './observability.mjs';
 import { versionInfo } from './version.mjs';
 import { fleetForPrincipal, readFleetExport, readDiscoveryCatalog } from './integrations/fleet.mjs';
@@ -213,6 +214,13 @@ export function createServer({
         }
         principal = authenticate(req, config);
         if(!allowRate(`${remote}|${principal.id}`)) fail('RATE_LIMITED','Trop de requêtes.',429);
+        if(isKU6UI(url.pathname)) {
+          if(process.env.KOA_KU6E_ENABLE!=='1'||process.env.KOA_KU5F_ENABLE!=='1') return send({error:{code:'KNOWLEDGE_DISABLED'}},404);
+          requireScope(principal,'read');
+          if(config.deploymentProfile!=='local'||principal.id!=='local-user') return send({error:{code:'KNOWLEDGE_ACCESS_DENIED'}},403);
+          const catalog=v11Catalog(v11Reader,principal,config.deploymentProfile);
+          serveKU6UI(req,res,url.pathname,'kon',{config,principal,catalog});status=res.statusCode;return;
+        }
         if(isKnowledgeRoute(url.pathname)) {
           if(process.env.KOA_KU5F_ENABLE!=='1'||config.deploymentProfile!=='local') fail('NOT_FOUND','Consultation locale indisponible.',404);
           requireScope(principal,'read');
