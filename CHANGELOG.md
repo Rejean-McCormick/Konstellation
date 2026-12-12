@@ -68,6 +68,13 @@
 
 # Unreleased — Manager candidate + Discovery 3.3 consolidation (2026-10-13)
 
+<!-- koa-knowledge-update-ku9-20261211:begin -->
+## 2026-12-11 — KU9 private qualification (documentation)
+
+- Private KU1–KU9 reader qualification; 20 semantic Kristals, native inspector, scoped search and targeted startup. Documentation of private evidence, not a new software release. [Reference](docs/KU9_PRIVATE_KNOWLEDGE_2026-12-11.md).
+<!-- koa-knowledge-update-ku9-20261211:end -->
+
+
 - Local-only My Kristals now reads `kristal.manager-local-inventory/0.1-candidate` **with a separate explicit, default-deny operator access policy**; no implicit access from the Manager inventory itself.
 - Enforces state_ref and state commitment matching, rejects duplicate identities, local paths and sensitive data. Hosted and local observations stay separate.
 - Optional bounded local `konstellation.discovery-projections/0.1` catalog from Authoring Kit 3.3; classification, reader hints and measured bytes remain advisory, noncanonical and non-authorizing.

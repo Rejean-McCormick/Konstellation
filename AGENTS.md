@@ -18,3 +18,7 @@ Ce fichier est une **proposition de navigation** issue du snapshot du 20 novembr
 - Ne pas agir sur Git, données privées, déploiements, permissions ou preuves de maturité sans validation explicite.
 - Exécuter seulement les tests du propriétaire après vérification de leurs préconditions; conserver les résultats et refus.
 - Ne pas imposer Kristal Framework v11 pour lire ou documenter un dépôt historique.
+
+<!-- koa-knowledge-update-ku9-20261211:begin -->
+> **KU9 private qualification — 2026-12-11:** Private KU1–KU9 reader qualification; 20 semantic Kristals, native inspector, scoped search and targeted startup. [Read the dated qualification record](docs/KU9_PRIVATE_KNOWLEDGE_2026-12-11.md). Reuse qualified generations; do not rebuild or publish automatically. Owner contracts and existing normative instructions retain precedence.
+<!-- koa-knowledge-update-ku9-20261211:end -->

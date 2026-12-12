@@ -9,6 +9,11 @@
 
 # Konstellation
 
+<!-- koa-knowledge-update-ku9-20261211:begin -->
+> **KU9 private qualification — 2026-12-11:** Private KU1–KU9 reader qualification; 20 semantic Kristals, native inspector, scoped search and targeted startup. [Read the dated qualification record](docs/KU9_PRIVATE_KNOWLEDGE_2026-12-11.md).
+<!-- koa-knowledge-update-ku9-20261211:end -->
+
+
 **Adaptive, domain-independent navigation for Kristal knowledge.** Konstellation derives explainable views from authorized read surfaces; it does not alter a Kristal's canonical state or turn a presentation into semantic authority.
 
 **Repository version:** `1.0.0-rc.2` (`package.json`). **Final `1.0.0` has not been qualified.** The current source snapshot includes three distinct reading paths: the neutral local selector and experimental v9/v10 reader, established v6/normalized-pack integrations, and an **optional, isolated Framework v11 local preview** at `/v11`. None of these paths implies public publication, certification, or automatic cross-version conversion.

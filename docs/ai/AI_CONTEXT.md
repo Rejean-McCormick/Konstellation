@@ -10,6 +10,11 @@
 <!-- kOA Doc Server · Docs IA · lot 02 · rédaction dérivée d’une capture, à valider par le propriétaire -->
 # Navigation IA — Konstellation
 
+<!-- koa-knowledge-update-ku9-20261211:begin -->
+> **KU9 private qualification — 2026-12-11:** Private KU1–KU9 reader qualification; 20 semantic Kristals, native inspector, scoped search and targeted startup. [Read the dated qualification record](../KU9_PRIVATE_KNOWLEDGE_2026-12-11.md). Reuse qualified generations; do not rebuild or publish automatically. Owner contracts and existing normative instructions retain precedence.
+<!-- koa-knowledge-update-ku9-20261211:end -->
+
+
 **Rôle observé :** Explorateur adaptatif de vues Kristal autorisées, avec lecteurs historiques et prévisualisation v11 isolée.
 
 **Autorité :** Le lecteur n'altère ni l'état canonique ni les droits d'accès du propriétaire du Kristal.
