@@ -124,7 +124,12 @@ function fillSelect(select, options, selected) {
   for (const [value, label] of options) { const opt = element('option', '', label); opt.value = value; select.append(opt); }
   select.value = selected;
 }
+let educationChoice=0;
 async function setChoice(slug, revision, { keepFocus = false } = {}) {
+  const choice=++educationChoice;
+  $('education-export').disabled=true;
+  $('education-observation').value='';
+  $('education-export-status').textContent='Vérification de la référence publique…';
   const row = lookup(slug, revision);
   if (!row) return;
   state.slug = slug; state.revision = revision;
@@ -140,6 +145,7 @@ async function setChoice(slug, revision, { keepFocus = false } = {}) {
   }
   try {
     const data = await loadPack(row);
+    if(choice!==educationChoice)return;
     state.slug = slug; state.revision = revision; state.bundle = data; state.portraitId = null;
     const validFocus = keepFocus && data.nodes.some(n => n.id === state.selection);
     if (!validFocus) state.selection = (data.nodes.find(n => !n.technical_identifier && !isUnlabeledKnowledge(n)) || data.nodes[0])?.id || null;
@@ -151,9 +157,13 @@ async function setChoice(slug, revision, { keepFocus = false } = {}) {
     $('compare-tab').hidden=versions.length<2;
     if (versions.length<2 && state.lens==='compare') state.lens='constellation';
     render(); urlState();
-  } catch (e) { showFailure(e); }
+    $('education-export').disabled=false;
+    $('education-export-status').textContent='Référence publique contrôlée; vérifie son contenu avant de conclure.';
+  } catch (e) { if(choice===educationChoice)showFailure(e); }
 }
 function showFailure(err) {
+  $('education-export').disabled=true;
+  $('education-export-status').textContent='Référence indisponible.';
   state.bundle = null;
   $('visual').replaceChildren(element('div', 'empty', `Lecture interrompue : ${err.message}`));
   // The visitor layout does not confuse byte integrity with factual accuracy.
@@ -519,6 +529,17 @@ $('reset').addEventListener('click',()=>{state.page=0;state.query='';$('search')
 $('share').addEventListener('click',async()=>{urlState();try{await navigator.clipboard.writeText(location.href);notify('Lien de navigation copié.');}catch{notify(`Copiez l’URL du navigateur pour partager la vue.`);}});
 $('export').addEventListener('click',()=>{if(!state.bundle)return;const text=JSON.stringify(selectionDescriptor(),null,2)+'\n';
  const href=URL.createObjectURL(new Blob([text],{type:'application/json'}));const a=element('a');a.href=href;a.download='konstellation-light-selection.json';a.click();setTimeout(()=>URL.revokeObjectURL(href),3000);notify('Descripteur de sélection exporté.');});
+$('education-export').addEventListener('click',()=>{
+  const row=state.catalog&&lookup(state.slug,state.revision),bundle=state.bundle,observation=$('education-observation').value.trim();
+  if(!row?.available||!bundle||bundle.slug!==row.slug||bundle.revision!==row.revision||!/^sha256:[a-f0-9]{64}$/.test(row.sha256)||!observation||observation.length>1000){
+    $('education-export-status').textContent='Une référence publique vérifiée et une observation sont requises.';return;
+  }
+  const data={format:'koa.education-artifact/1',tool:'konstellation',status:'candidate',summary:'Référence publique : '+row.slug+' · '+row.revision+' · '+row.sha256+' — Observation à vérifier : '+observation};
+  if(data.summary.length>2000){$('education-export-status').textContent='Observation trop longue.';return;}
+  const href=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)+'\n'],{type:'application/json'}));
+  const a=element('a');a.href=href;a.download='konstellation-ekole.json';a.click();setTimeout(()=>URL.revokeObjectURL(href),3000);
+  $('education-export-status').textContent='Fichier prêt à joindre dans Ékole.';
+});
 $('offline').addEventListener('click',()=>notify('Les surfaces sont lues à la demande depuis le catalogue public existant. Aucun mode hors ligne dans Konstellation.'));
 const networkStatus = () => { $('mode-label').textContent = navigator.onLine ? 'Consultation en lecture seule' : 'Hors ligne · version enregistrée'; };
 window.addEventListener('online',networkStatus);window.addEventListener('offline',networkStatus);networkStatus();
