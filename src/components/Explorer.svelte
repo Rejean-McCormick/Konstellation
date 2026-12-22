@@ -1034,10 +1034,10 @@
 <svelte:head><title>Konstellation — {ui(locale,'explorer')}</title></svelte:head>
 <div class="app-shell">
   <header class="topbar">
-    <a href="/" class="brand">
-      <img src="/brand-logo.svg" alt="" class="brand-logo" aria-hidden="true" />
-      <span>Konstellation<small>{ui(locale,'brandTagline')}</small></span>
-    </a>
+    <div class="brand">
+      <a href="http://127.0.0.1:47653/" target="_blank" rel="noopener noreferrer" aria-label={locale === 'fr' ? 'Ouvrir Wormhole' : 'Open Wormhole'} title={locale === 'fr' ? 'Ouvrir Wormhole' : 'Open Wormhole'}><img src="/brand-logo.svg" alt="" class="brand-logo" aria-hidden="true" /></a>
+      <a href="/">Konstellation<small>{ui(locale,'brandTagline')}</small></a>
+    </div>
     <nav aria-label="Navigation principale">
       {#if fleetEnabled}<button class:active={fleetView} on:click={() => (fleetView = true)}>{locale === 'fr' ? 'Mes Kristals' : 'My Kristals'}</button>{#if !selectionRequired || kristal}<button class:active={!fleetView} on:click={() => (fleetView = false)}>Explorer</button>{/if}{:else}<a class="active" href="/">Explorer</a>{/if}{#if !c1Private}<a href="/kristals-publics/index.html">✦ {publicKristalsLabel(locale)}</a>{/if}{#if boot?.v11Available}<a href="/v11">Diagnostic V11</a>{/if}{#if boot && query && !fleetView && !technicalView && (!selectionRequired || kristal)}<a href="#astrolabe" on:click={openAstrolabe}>Astrolabe</a>{/if}{#if !c1Private}<button
         class:active={showSaved}

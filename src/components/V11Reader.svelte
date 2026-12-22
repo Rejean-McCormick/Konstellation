@@ -44,7 +44,7 @@
 </script>
 <svelte:head><title>{t.title} — Konstellation</title></svelte:head>
 <div class="v11-shell" lang={locale||'fr'}>
-  <header><a href="/">← {t.back}</a><h1>{t.title}</h1></header>
+  <header><a href="http://127.0.0.1:47653/" target="_blank" rel="noopener noreferrer" aria-label={locale.startsWith('en') ? 'Open Wormhole' : 'Ouvrir Wormhole'} title={locale.startsWith('en') ? 'Open Wormhole' : 'Ouvrir Wormhole'}><img src="/brand-logo.svg" alt="" width="54" height="34" /></a><a href="/">← {t.back}</a><h1>{t.title}</h1></header>
   <p class="private">{t.private} · {t.candidate} ≠ {t.accepted}</p>
   {#if !catalog}<section><label for="v11-token">{t.token}</label><input id="v11-token" type="password" bind:value={token} autocomplete="off"/><button type="button" on:click={start} disabled={busy}>{t.open}</button></section>{/if}
   {#if error}<p role="alert">{error}</p>{/if}
