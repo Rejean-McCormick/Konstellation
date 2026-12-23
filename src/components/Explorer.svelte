@@ -1,5 +1,8 @@
 <script>
+  import CurrentNativeView from './CurrentNativeView.svelte';
+  import {currentUI} from '../lib/current-ui.mjs';
   import { onMount, tick } from 'svelte';
+  import { c1UI, isEnglishFallback, lightOrigin, localeResume, verifiedResume } from '../lib/c1-ui.mjs';
   import KnowledgeCard from './KnowledgeCard.svelte';
   import Communication from './Communication.svelte';
   import KompilerPanel from './KompilerPanel.svelte';
@@ -75,7 +78,12 @@
     for(const value of preferences) { const locale=supportedUiLocale(value,allowed); if(locale) return locale; }
     return 'en';
   }
-  let c1Private=false;
+  let c1Private=false, currentMode=false;
+  $: currentCopy=currentUI(locale);
+  function storeCurrent(){if(currentMode){const u=new URL(location.href);u.searchParams.set('k',kristal);historyReplace(u);}}
+  function historyReplace(u){window.history.replaceState(window.history.state,'',u.toString());}
+  const loadCurrentArtifact=(i,offset)=>api('current/artifact?index='+i+'&offset='+offset);
+  let currentLight=null;
   let c1FiltersOpen=false;
   const meshWords={fr:['Voisinages paginés · recherche dans tout MESH · filtres globaux indisponibles','Assertions documentées','Précédente','Suivante','Validation initiale MESH : lecture et contrôle des sources en cours.'],en:['Paged neighborhoods · search across MESH · global filters unavailable','Documented assertions','Previous','Next','Initial MESH validation: reading and checking sources.'],es:['Entornos paginados · búsqueda en todo MESH · filtros globales no disponibles','Afirmaciones documentadas','Anterior','Siguiente','Validación inicial de MESH: lectura y control de fuentes.'],it:['Vicinati paginati · ricerca in tutto MESH · filtri globali non disponibili','Asserzioni documentate','Precedente','Successiva','Validazione iniziale MESH: lettura e verifica delle fonti.'],fi:['Sivutetut naapurustot · haku koko MESHistä · yleiset suodattimet eivät ole käytössä','Dokumentoidut väitteet','Edellinen','Seuraava','MESHin ensimmäinen validointi: lähteiden luku ja tarkistus.'],de:['Seitennachbarschaften · Suche in ganz MESH · globale Filter nicht verfügbar','Dokumentierte Aussagen','Zurück','Weiter','Erste MESH-Validierung: Quellen lesen und prüfen.']};
   $: meshText=meshWords[locale]||meshWords.en;
@@ -106,8 +114,19 @@
     setLocale(value);
     // A deliberate selection supersedes an explicit URL preference on reload.
     const nextUrl=new URL(window.location.href);
-    if(nextUrl.searchParams.has('ui'))nextUrl.searchParams.set('ui',locale);
-    if(nextUrl.searchParams.has('ku3_locale') && c1Private)nextUrl.searchParams.set('ku3_locale',locale);
+    nextUrl.searchParams.set('ui',locale);
+    if(c1Private){
+      if(currentMode)nextUrl.searchParams.set('k',kristal);
+      const graph=boot?.c1?.source?.graph_sha256, focus=graphFocus?.focus;
+      // Local language change is not an external KU3 link. Persist only the
+      // position, never a query context, label, authority or cursor.
+      for(const k of ['ku3_dataset','ku3_focus','ku3_graph','ku3_locale'])nextUrl.searchParams.delete(k);
+      try{
+        sessionStorage.removeItem('konstellation.c1.locale-resume');
+        if(!boot?.c1?.paged&&/^[a-f0-9]{64}$/.test(graph||'')&&focus?.kind==='entity'&&/^KQ[1-9][0-9]*$/.test(focus.id)&&!graphFocus.groupId&&kristal)
+          sessionStorage.setItem('konstellation.c1.locale-resume',JSON.stringify({dataset:kristal,graph,id:focus.id,locale}));
+      }catch{}
+    }
     window.history.replaceState(window.history.state,'',nextUrl.toString());
     // A private runtime is pinned to one display locale. Reopen the same
     // dataset with a new context; no stale query/cursor crosses the boundary.
@@ -161,8 +180,8 @@
     superseded: 'Remplacée',
     unspecified: 'Non précisé',
   };
-  $: relations = boot?.registry.relations || [];
-  $: lens = boot?.lenses.find((l) => l.id === lensId);
+  $: relations = boot?.registry?.relations || [];
+  $: lens = boot?.lenses?.find((l) => l.id === lensId);
   $: featuredEntries = (boot?.presentation?.featuredTypes || []).map((type) => {
     const entryLens = boot?.lenses?.find((item) => item.rootType === type);
     if (!entryLens || technicalReaderView(boot, type)) return null;
@@ -264,7 +283,7 @@
     [];
   $: activeCount = countFilters(query?.selection);
   $: if (query) jsonInput = JSON.stringify(query, null, 2);
-  $: policy = boot?.policies.find((p) => p.ref === query?.context.readerPolicyRef);
+  $: policy = boot?.policies?.find((p) => p.ref === query?.context.readerPolicyRef);
   $: currentNavigationView = navigationPlan?.views?.find((item) => item.id === navigationRecipe) || null;
   $: navigationCapabilities = Object.entries(navigationPlan?.profile?.affordances || {})
     .sort((a, b) => b[1].score - a[1].score)
@@ -337,6 +356,9 @@
     return nextBoot;
   }
   function initializeExploration(nextBoot) {
+    if(nextBoot.currentNative){
+      boot=nextBoot;query=null;result=null;facets={};selected=null;detail=null;selectedIds=[];history=[];future=[];search='';constellationPath=[];navigationPlan=null;busy=false;return;
+    }
     const preferredLens = nextBoot.lenses.find(l => !technicalReaderView(nextBoot, l.rootType)) || nextBoot.lenses[0];
     const nextLensId = preferredLens?.id || `type:${nextBoot.registry.entityTypes[0]}`;
     const firstLens = nextBoot.lenses.find((l) => l.id === nextLensId);
@@ -395,14 +417,15 @@
         if(!targetReference||!['dataset','namespace_id','graph_id','local_id','external_id','mapping_id','mapping_status','relation'].every(k=>targetReference[k]===referenceTarget[k]))throw Error('Référence de destination modifiée / Target reference changed.');
       }
       initializeExploration(nextBoot);
-      try { localStorage.setItem(c1Private?'konstellation.c1.kristal.v1':'konstellation.kristal.v1', kristal); } catch {}
-      await run();
+      try { localStorage.setItem(currentMode?'konstellation.current.kristal.v1':c1Private?'konstellation.c1.kristal.v1':'konstellation.kristal.v1', kristal); } catch {}
+      storeCurrent();
+      if(!nextBoot.currentNative)await run();
       if(targetReference&&!error){
         closeC1GraphDetail();
         constellationPath=[{focus:{kind:'entity',id:targetReference.local_id},groupId:null,label:targetReference.label}];
         view='constellation';navigationRecipe='constellation';navigationPinned=true;
       }
-      notice = `Kristal « ${target.label} » chargé.`;
+      notice = currentMode?'':`Kristal « ${target.label} » chargé.`;
     } catch (e) {
       kristal = previous;
       error = e.message;
@@ -573,14 +596,14 @@
         future = [];
       }
       if (kristal !== previousKristal) {
-        try { localStorage.setItem(c1Private?'konstellation.c1.kristal.v1':'konstellation.kristal.v1', kristal); } catch {}
+        try { localStorage.setItem(currentMode?'konstellation.current.kristal.v1':c1Private?'konstellation.c1.kristal.v1':'konstellation.kristal.v1', kristal); } catch {}
       }
     if (!boot || boot.context?.readerPolicyRef !== s.query?.context?.readerPolicyRef)
       await refreshBootstrap(s.query?.context?.readerPolicyRef);
     query = clone(s.query);
     lensId = boot?.lenses.some((item) => item.id === s.lensRef && item.rootType === query.selection.entityType)
       ? s.lensRef
-      : boot?.lenses.find((item) => item.rootType === query.selection.entityType)?.id || `type:${query.selection.entityType}`;
+      : boot?.lenses?.find((item) => item.rootType === query.selection.entityType)?.id || `type:${query.selection.entityType}`;
     navigationRecipe = s.navigation?.recipeId || 'catalogue';
     navigationPinned = s.navigation?.mode === 'pinned';
     view = navigationRecipe === 'constellation' ? 'constellation' : navigationRecipe === 'table' ? 'table' : navigationRecipe === 'catalogue' ? 'list' : 'adaptive';
@@ -920,8 +943,10 @@
     (async () => {
       try {
         authToken = sessionStorage.getItem('konstellation.auth.token') || '';
-        const collection = await api('kristals');
+        const collection = await api('kristals?ui='+initialLocale(c1Locales));
+        currentMode=collection.currentFederation===true;
         c1Private=collection.c1Private===true;
+        currentLight=c1Private?lightOrigin(collection.currentLight):null;
         if(c1Private)setLocale(initialLocale(c1Locales),false);
         kristalSelectable = Boolean(collection.selectable);
         selectionRequired = Boolean(collection.requiresSelection);
@@ -931,19 +956,24 @@
         const ku3Dataset = ku3Params.get('ku3_dataset') || '';
         const ku3Graph = ku3Params.get('ku3_graph') || '';
         const ku3Locale = ku3Params.get('ku3_locale') || '';
-        const ku3Target = c1Private && ['127.0.0.1','localhost'].includes(location.hostname) &&
+        const ku3Target = c1Private && !currentMode && ['127.0.0.1','localhost'].includes(location.hostname) &&
           /^KQ[1-9][0-9]*$/.test(ku3Id) && /^[a-f0-9]{64}$/.test(ku3Graph) &&
           c1Locales.includes(ku3Locale) && kristals.some(item=>item.id===ku3Dataset && item.available);
         if(ku3Target){setLocale(supportedUiLocale(requestedLocale,c1Locales)||ku3Locale,false);selectionRequired=false;}
 
         if (kristalSelectable) {
           let remembered = '';
-          try { remembered = localStorage.getItem(c1Private?'konstellation.c1.kristal.v1':'konstellation.kristal.v1') || ''; } catch {}
+          try { remembered = localStorage.getItem(currentMode?'konstellation.current.kristal.v1':c1Private?'konstellation.c1.kristal.v1':'konstellation.kristal.v1') || ''; } catch {}
+          if(currentMode&&ku3Params.has('k'))remembered=ku3Params.get('k');
           kristal = selectionRequired ? '' : kristals.some((item) => item.id === remembered && item.available)
             ? remembered
             : collection.current || collection.defaultKristal || kristals.find((item) => item.available)?.id || '';
         }
+        let resume=null;
+        try{resume=JSON.parse(sessionStorage.getItem('konstellation.c1.locale-resume')||'null');sessionStorage.removeItem('konstellation.c1.locale-resume');}catch{}
+        const resumeTarget=c1Private&&!ku3Target&&(!currentMode||resume?.dataset===kristal)&&localeResume(resume,locale,kristals);
         if(ku3Target)kristal=ku3Dataset;
+        else if(resumeTarget){kristal=resume.dataset;selectionRequired=false;}
         // Neutral local selection works even when an optional Manager fleet export is missing.
         // Only explicitly configured, readable entries from /api/kristals are shown.
         if (selectionRequired) {
@@ -961,7 +991,7 @@
         if (!alive) return;
         // Preview navigation is an optional authenticated, local-only surface.
         // Missing/blocked sources do not prevent the existing Explorer from starting.
-        try {
+        if(!c1Private)try {
           const fleet = await api('fleet');
           if (fleet?.format === 'konstellation.fleet-view/0.1' && Array.isArray(fleet.items)) {
             fleetEnabled = true;
@@ -993,8 +1023,14 @@
             await run();
             error = message;
           }
-        } else if (!selectionRequired) await run();
+        } else if (!selectionRequired && !boot?.currentNative) await run();
         else busy = false;
+        if(currentMode)storeCurrent();
+        if(resumeTarget&&!error&&query?.context){
+          await tick();
+          if(verifiedResume(resume,boot)&&entityMap[resume.id])await focusC1Graph(resume.id);
+          else notice=c1UI(locale).positionRefused;
+        }
         if(ku3Target && !error && query?.context){
           try {
             // Existing authenticated API verifies dataset, exact graph and local identity.
@@ -1039,7 +1075,7 @@
       <a href="/">Konstellation<small>{ui(locale,'brandTagline')}</small></a>
     </div>
     <nav aria-label="Navigation principale">
-      {#if fleetEnabled}<button class:active={fleetView} on:click={() => (fleetView = true)}>{locale === 'fr' ? 'Mes Kristals' : 'My Kristals'}</button>{#if !selectionRequired || kristal}<button class:active={!fleetView} on:click={() => (fleetView = false)}>Explorer</button>{/if}{:else}<a class="active" href="/">Explorer</a>{/if}{#if !c1Private}<a href="/kristals-publics/index.html">✦ {publicKristalsLabel(locale)}</a>{/if}{#if boot?.v11Available}<a href="/v11">Diagnostic V11</a>{/if}{#if boot && query && !fleetView && !technicalView && (!selectionRequired || kristal)}<a href="#astrolabe" on:click={openAstrolabe}>Astrolabe</a>{/if}{#if !c1Private}<button
+      {#if fleetEnabled}<button class:active={fleetView} on:click={() => (fleetView = true)}>{locale === 'fr' ? 'Mes Kristals' : 'My Kristals'}</button>{#if !selectionRequired || kristal}<button class:active={!fleetView} on:click={() => (fleetView = false)}>Explorer</button>{/if}{:else}<a class="active" href="/">Explorer</a>{/if}{#if currentLight}<a href={currentLight+'?ui='+locale}>{c1UI(locale).federation}</a>{/if}{#if !c1Private}<a href="/kristals-publics/index.html">✦ {publicKristalsLabel(locale)}</a>{/if}{#if boot?.v11Available}<a href="/v11">Diagnostic V11</a>{/if}{#if boot && query && !fleetView && !technicalView && (!selectionRequired || kristal)}<a href="#astrolabe" on:click={openAstrolabe}>Astrolabe</a>{/if}{#if !c1Private}<button
         class:active={showSaved}
         on:click={() => (showSaved = !showSaved)}
         >{ui(locale,'saved')} <span class="nav-count">{saved.length}</span></button>{/if}
@@ -1047,14 +1083,14 @@
     </nav>
     <label class="language-switch" for="konstellation-language">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18M5 7.5h14M5 16.5h14"/></svg>
-      <strong lang="en">Language</strong>
+      <strong>{ui(locale,'language')}</strong>
       <select id="konstellation-language" aria-label={'Language · '+ui(locale,'language')} value={locale} disabled={switchingKristal || busy} on:change={(e) => chooseLocale(e.currentTarget.value)}>
         {#each (c1Private?c1Locales:LOCALES) as language}<option lang={language} value={language}>{LANGUAGE_NAMES[language]}</option>{/each}
       </select>
     </label>
     <span class="local-indicator"><i></i> {boot?.principal ? ui(locale,'connected') : (authRequired ? ui(locale,'private') : ui(locale,'loading'))}{#if boot?.principal && boot.principal.id !== 'local-user'} <button class="logout-link" type="button" on:click={signOut}>{ui(locale,'logout')}</button>{/if}</span>
   </header>
-  {#if (!boot || !query) && !(fleetEnabled && fleetView)}<main class="loading-screen">
+  {#if (!boot || (!query && !boot.currentNative)) && !(fleetEnabled && fleetView)}<main class="loading-screen">
       <div class="brand-mark"><img src="/brand-logo.svg" alt="Konstellation" class="loading-logo" /></div>
       <h1>{ui(locale,'introTitle')}</h1>
       {#if authRequired}
@@ -1075,8 +1111,22 @@
       {#if fleetError}<div role="status" class="alert notice">{fleetError}</div>{/if}
       {#if fleetView && error}<div role="alert" class="alert error">{error}</div>{/if}
       {#if fleetEnabled}<MyKristals {locale} bind:aboutOpen={showSource} visible={fleetView} items={fleetItems} opening={switchingKristal} hasCurrent={Boolean(kristal)} onOpen={openFleetKristal} onExploreCurrent={() => (fleetView = false)} />{/if}
+      {#if currentMode}
+        <section class="context-bar current-fleet" aria-label={currentCopy.fleet}>
+          <label><span class="context-icon">✦</span><span><small>{currentCopy.fleet} · {kristals.length} Kristals</small>
+            <select aria-label={currentCopy.choose} value={kristal} disabled={switchingKristal||busy} on:change={e=>changeKristal(e.currentTarget.value)}>
+              {#each kristals as item}<option value={item.id}>{item.label}</option>{/each}
+            </select></span></label>
+        </section>
+      {/if}
+      {#if boot?.currentNative}
+        <h1>{boot.title}</h1>
+        <p>{currentCopy.policy}</p>
+        {#if error}<p role="alert">{error}</p>{/if}
+        {#key routedKristal}<CurrentNativeView data={boot.currentNative} {locale} load={loadCurrentArtifact}/>{/key}
+      {/if}
       {#if boot && query}<div hidden={fleetEnabled && fleetView}>
-      <section class="intro">
+      {#if !currentMode}<section class="intro">
         <div>
           <div class="eyebrow">{ui(locale,'introEyebrow')} <span> / </span> {kristals.find(item => item.id === kristal)?.label || boot.title}</div>
           <h1>{technicalView ? (locale === 'fr' ? 'Structure du Kristal' : 'Kristal structure') : ui(locale,'introTitle')}<span>.</span></h1>
@@ -1088,8 +1138,8 @@
             on:click={() => (showSaved = true)}>{'＋ ' + ui(locale,'save')}</button
           >
         </div>{/if}
-      </section>
-      {#if !technicalView && featuredEntries.length}<section class="reader-guide" aria-label="Parcours du Kristal">
+      </section>{/if}
+      {#if !currentMode && !technicalView && featuredEntries.length}<section class="reader-guide" aria-label="Parcours du Kristal">
         <div class="reader-guide-heading"><div><span class="eyebrow">EXPLORER LE KRISTAL</span>
           <h2>{ui(locale,'guideTitle')}</h2></div>
           <p>{ui(locale,'guideDescription')}</p>
@@ -1107,7 +1157,7 @@
         </div>
       </section>{/if}
       {#if !technicalView && !switchingKristal}{#key routedKristal}<Astrolabe {locale} entities={boot.entities.filter(entity => !technicalReaderView(boot, entity.type))} typeLabels={boot?.presentation?.typeLabels || {}} preferredType={boot.lenses.find(l => !technicalReaderView(boot,l.rootType))?.rootType || ''} corpusTitle={boot.title} graphFirst={c1Private} onRemoteSearch={meshMode?meshSearchApi:null} onNavigate={errorGuard(navigateFromAstrolabe)} />{/key}{/if}
-      {#if c1Private}<div class="language-fallback" role="note">{locale==='fr'?'Patrimoine privé · non canonique · publication interdite · les correspondances candidates ne sont pas acceptées.':'Private corpus · non-canonical · no publication · candidate mappings are not accepted.'} · {boot.c1?.identity_count} / {boot.c1?.assertion_count}</div>{/if}
+      {#if c1Private&&!currentMode}<div class="language-fallback" role="note">{c1UI(locale).corpus} · {boot.c1?.identity_count} / {boot.c1?.assertion_count}</div>{/if}
       {#if boot.readingNotice && (!technicalView || technicalOpen)}<div class="demo-banner" role="note">
           <span class="tiny-star">✦</span><strong>{boot.readingNotice.heading}</strong><span>{boot.readingNotice.text}</span>
         </div>{/if}
@@ -1116,7 +1166,7 @@
             >{ui(locale,'demoDescription')}</span
           >
         </div>{/if}
-      {#if locale !== 'fr'}<div class="language-fallback" role="status">
+      {#if !currentMode && locale !== 'fr'}<div class="language-fallback" role="status">
         <span>{ui(locale,'readingFallback')}</span>
         <details><summary>{locale === 'fr' ? 'Détails linguistiques' : 'Language details'}</summary><small>diK · 14 · NOT_PROVEN_FOR_ALL_14</small></details>
       </div>{/if}
@@ -1193,9 +1243,9 @@
           </div>
         </section>{/if}
       <section class="context-bar" aria-label="Contexte de lecture">
-        {#if kristalSelectable}<label
+        {#if kristalSelectable&&!currentMode}<label
           ><span class="context-icon">✦</span><span
-            ><small>KRISTAL</small><select
+            ><small>{currentLight?c1UI(locale).historical:'KRISTAL'}</small><select
               aria-label="Kristal"
               value={kristal}
               disabled={switchingKristal || busy}
@@ -1259,7 +1309,7 @@
         <button class="button" aria-expanded={technicalOpen} on:click={() => technicalOpen = !technicalOpen}>{technicalOpen ? (locale === 'fr' ? 'Masquer la structure technique' : 'Hide technical structure') : (locale === 'fr' ? 'Examiner la structure technique' : 'Inspect technical structure')}</button>
       </section>{/if}
       {#if !switchingKristal && (!technicalView || technicalOpen)}
-      <Communication
+      {#if !currentMode}<Communication
         uiLocale={locale}
         {query}
         cursor={currentCursor}
@@ -1268,7 +1318,7 @@
         disabled={busy || !!error}
         {authToken}
         kristal={routedKristal}
-      />
+      />{/if}
       {#if showSource && !c1Private}<KompilerPanel {authToken} />{/if}
       {#if c1Private}<div id="c1-graph-actions" class="c1-graph-actions">
         <button class="button primary" data-testid="c1-open-graph" aria-pressed={view==='constellation'} disabled={busy || !result} on:click={errorGuard(openC1Graph)}>◈ {graphText.open}</button>
@@ -1277,7 +1327,7 @@
           <button class="button" data-testid="c1-graph-detail" on:click={() => inspect(graphFocus.focus.id)}>{graphText.detail} ↗</button>
         {/if}
       </div>{/if}
-      {#if c1Private && view==='constellation'}
+      {#if c1Private && !currentMode && view==='constellation'}
         {#if graphFocus?.focus?.kind==='entity' && !graphFocus.groupId}
           {#key `${routedKristal}:${graphFocus.focus.id}`}
             <InterKristal {locale} disabled={busy||switchingKristal} lookup={(signal)=>api('c1/reference-targets',{context:query.context,id:graphFocus.focus.id},signal)} openTarget={openReferenceTarget}/>
@@ -1357,7 +1407,7 @@
                         type="checkbox"
                         {checked}
                         on:change={() => toggleValue(r.id, option.value)}
-                      /><span>{labelMap[option.value] || option.value}</span><small
+                      /><span class:lexical-fallback={c1Private&&isEnglishFallback(labelMap[option.value],locale)}>{labelMap[option.value] || option.value}</span><small
                         >{option.count}</small
                       ></label
                     >{:else}<p class="hint">
@@ -1467,7 +1517,7 @@
             <div class="navigation-signals" aria-label="Affordances structurelles détectées">
               <span class="navigation-mode">✦ {ui(locale,'navigationAdaptive')}</span>
               {#each navigationCapabilities as capability}
-                <span class="capability-chip" title={(capability[1].evidence || []).join(' · ')}>{localizedCapabilityLabel(capability[0], locale) || capabilityLabel(capability[0])}</span>
+                <span class="capability-chip" title={(capability[1].evidence || []).join(' · ')}>{localizedCapabilityLabel(capability[0], locale) || (c1Private&&c1UI(locale).capabilities[capability[0]]) || capabilityLabel(capability[0])}</span>
               {/each}
               {#if currentNavigationView?.reason}<small>{currentNavigationView.reason}</small>{/if}
             </div>
@@ -1504,7 +1554,7 @@
                   {#each catalogMatches as item}
                     <button on:click={() => { search = ''; navigateFromAstrolabe(item.entity); }}>
                       <small>{entityTypeLabel(item.entity)}</small>
-                      <strong>{displayEntityLabel(item.entity)}</strong>
+                      <strong class:lexical-fallback={c1Private&&isEnglishFallback(displayEntityLabel(item.entity),locale)}>{displayEntityLabel(item.entity)}</strong>
                       {#if item.entity.description && !c1Private}<span>{item.entity.description}</span>{/if}
                     </button>
                   {/each}
@@ -1570,7 +1620,7 @@
                     ></thead
                   ><tbody
                     >{#each rows as row}<tr class:selected={selected === row.entityId}
-                        ><td>{labelMap[row.entityId]}</td><td
+                        ><td class:lexical-fallback={c1Private&&isEnglishFallback(labelMap[row.entityId],locale)}>{labelMap[row.entityId]}</td><td
                           >{typeLabel(query.selection.entityType)}</td
                         ><td>{row.witnesses.length}</td><td
                           ><button class="text-button" on:click={() => inspect(row.entityId)}
@@ -1599,7 +1649,7 @@
                           .slice(0, 2)
                           .join('')}</span
                       ><span class="entity-copy"
-                        ><strong>{labelMap[row.entityId] || entity?.label || row.entityId}</strong><small
+                        ><strong class:lexical-fallback={c1Private&&isEnglishFallback(labelMap[row.entityId] || entity?.label,locale)}>{labelMap[row.entityId] || entity?.label || row.entityId}</strong><small
                           >{(c1Private ? typeLabel(entity?.type) : entity?.description) || typeLabel(entity?.type)}</small
                         ></span
                       ></button
@@ -1650,10 +1700,10 @@
             </div>
             <div class="inspector-hero">
               <div class="entity-avatar large">{(labelMap[selected] || '?').slice(0, 1)}</div>
-              <h2>{labelMap[selected]}</h2>
-              {#if c1Private}<details><summary>IDs · KQ / Q</summary><p>{entityMap[selected]?.description}</p></details>{:else}<p>{entityMap[selected]?.description}</p>{/if}
+              <h2 class:lexical-fallback={c1Private&&isEnglishFallback(labelMap[selected],locale)}>{labelMap[selected]}</h2>
+              {#if currentMode}<p>{entityMap[selected]?.c1Presentation?.definition||''}</p><details><summary>{currentCopy.proof}</summary><pre>{JSON.stringify(entityMap[selected]?.c1Presentation,null,2)}</pre></details>{:else if c1Private}<details><summary>IDs · KQ / Q</summary><p>{entityMap[selected]?.description}</p></details>{:else}<p>{entityMap[selected]?.description}</p>{/if}
             </div>
-            {#if c1Private && detail && !detailBusy && query?.context && /^KQ[1-9][0-9]*$/.test(selected||'')}
+            {#if c1Private && !currentMode && detail && !detailBusy && query?.context && /^KQ[1-9][0-9]*$/.test(selected||'')}
               {#key JSON.stringify([kristal,locale,selected,query.context])}<KnowledgeCard {locale} lookup={(signal)=>api('c1/knowledge',{id:selected,context:query.context},signal)}/>{/key}
             {/if}
             {#if detailBusy}<p>Lecture des assertions…</p>{:else if detail}<div
@@ -1683,7 +1733,7 @@
               <p class="hint">{ui(locale,'statusScope')}</p>
               {#each detail.assertions as a}<div class="assertion-card">
                   <div class="assertion-heading">
-                    <span>{localizedLabel(relation(a.payload.relation)?.label,locale)}</span><span
+                    <span class:lexical-fallback={c1Private&&isEnglishFallback(localizedLabel(relation(a.payload.relation)?.label,locale),locale)}>{localizedLabel(relation(a.payload.relation)?.label,locale)}</span><span
                       class:disputed={a.payload.status === 'disputed'}
                       class="status-pill">{assertionStatusLabel(a.payload.status,locale,statusLabels[a.payload.status] || readableStatus(a.payload.status))}</span
                     >
@@ -1729,6 +1779,10 @@
       </div>
       {/if}
       {/if}
+      {#if currentMode&&boot.currentSources}
+        {#if boot.c1?.omitted}<p>{boot.c1.omitted} · {currentCopy.omitted}</p>{/if}
+        <details><summary>{currentCopy.technical}</summary>{#key routedKristal}<CurrentNativeView data={boot.currentSources} {locale} load={loadCurrentArtifact}/>{/key}</details>
+      {/if}
       <footer class="page-footer">
         <span class="footer-brand"><img src="/brand-logo.svg" alt="" aria-hidden="true" />{ui(locale,'footerBrand')}</span><span>{ui(locale,'footerDetails')}</span>
       </footer>
@@ -1736,3 +1790,5 @@
     </main>
   {/if}
 </div>
+
+<style> .lexical-fallback { font-style: italic; } </style>

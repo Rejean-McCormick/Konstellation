@@ -1,3 +1,5 @@
+import {loadCurrentReader} from './integrations/current-native.mjs';
+import {currentUI} from '../src/lib/current-ui.mjs';
 import {cardFor,readSettings} from './integrations/c1-knowledge-v2.mjs';
 import http from 'node:http';
 import fs from 'node:fs';
@@ -16,6 +18,7 @@ import {serveKU6UI,isKU6UI} from './integrations/ku6e_private_ui.mjs';
 import { requestId, increment, observe, gauge, metricsSnapshot, log } from './observability.mjs';
 import { versionInfo } from './version.mjs';
 import { fleetForPrincipal, readFleetExport, readDiscoveryCatalog } from './integrations/fleet.mjs';
+import { c1UI, lightOrigin } from '../src/lib/c1-ui.mjs';
 import { loadV11Config, v11Catalog, v11View, v11Neighborhood, v11MeshPage, v11MeshNeighborhood, v11MeshExplorerView, c1ExplorerFingerprint, v11ReferenceTargets } from './integrations/kristal-v11.mjs';
 import { publicKristalsProvider } from './public-kristals.mjs';
 import { projectC1Explorer, C1_LOCALES } from './integrations/c1-explorer-projection.mjs';
@@ -83,9 +86,11 @@ export function createServer({
   collection = null,
   v11Reader = null,
   c1Explorer = false,
+  currentReader = null,
 } = {}) {
-  if(c1Explorer&&(!v11Reader||config.deploymentProfile!=='local'||config.anonymousReadonly||!['127.0.0.1','::1','localhost'].includes(config.host)))
+  if(c1Explorer&&((!v11Reader&&!currentReader)||config.deploymentProfile!=='local'||config.anonymousReadonly||!['127.0.0.1','::1','localhost'].includes(config.host)))
     fail('INVALID_CONFIG','Explorateur C1 réservé à une session privée loopback avec lecteur V11 configuré.',500);
+  if(currentReader&&(!c1Explorer||v11Reader||config.localPrincipal?.id!=='local-user'||config.devOrigin||config.allowedHosts.some(h=>!['localhost','127.0.0.1','[::1]'].includes(h))))fail('INVALID_CONFIG','Current federation requires an exclusive local owner session.',500);
   lenses ||= loadLenses(engine,c1Explorer?false:null);
   // Readiness means more than “the JSON parsed”: build the default policy scope
   // and its navigation profile before accepting traffic. Invalid policy/index
@@ -149,9 +154,9 @@ export function createServer({
   }));
   const c1Default = items => items.find(x=>x.id==='agriculture'&&x.available)?.id || items.find(x=>x.available)?.id;
   function c1Selection(req,principal){
-    const items=c1Items(principal), raw=req.headers['x-konstellation-kristal'];
+    const items=currentReader?currentReader.items('fr'):c1Items(principal), raw=req.headers['x-konstellation-kristal'];
     const value=raw||`${c1Default(items)}:fr`;
-    const match=typeof value==='string'&&/^([a-z][a-z0-9_-]{0,63}):([a-z]{2})$/.exec(value);
+    const match=typeof value==='string'&&(currentReader?/^([a-z0-9][a-z0-9-]{0,99}):([a-z]{2})$/:/^([a-z][a-z0-9_-]{0,63}):([a-z]{2})$/).exec(value);
     if(!match||!items.some(x=>x.available&&x.id===match[1])||!C1_LOCALES.includes(match[2]))
       fail('KRISTAL_NOT_FOUND','Kristal ou langue C1 indisponible.',422);
     return {id:match[1],locale:match[2]};
@@ -161,6 +166,15 @@ export function createServer({
   let c1Cache=null;
   function c1Runtime(principal,selection){
     const {id,locale}=selection;
+    if(currentReader){
+      const roles=[...new Set(principal.roles||[])].sort(),key=JSON.stringify([currentReader.digest,id,locale,principal.id,roles]);
+      if(c1Cache?.key===key)return c1Cache.runtime;
+      c1Cache=null;
+      const selectedEngine=new Engine(currentReader.graphPack(id,locale),{roles,secret:engine.secret,maxOperations:engine.limits.maxOperations,deadlineMs:engine.limits.deadlineMs,cacheSize:16});
+      const selectedLenses=loadLenses(selectedEngine,false),context=selectedEngine.context();
+      selectedEngine.scope(context);selectedEngine.visibleProfiler(context);
+      const runtime={engine:selectedEngine,lenses:selectedLenses};c1Cache={key,runtime};return runtime;
+    }
     const snap=c1ExplorerFingerprint(v11Reader,principal,config.deploymentProfile,id,locale);
     const roles=[...new Set(principal.roles||[])].sort(), key=JSON.stringify([snap.key,principal.id,roles]);
     if(c1Cache?.key===key)return c1Cache.runtime;
@@ -214,6 +228,11 @@ export function createServer({
         }
         principal = authenticate(req, config);
         if(!allowRate(`${remote}|${principal.id}`)) fail('RATE_LIMITED','Trop de requêtes.',429);
+        if(currentReader){
+          requireScope(principal,'read');
+          if(principal.id!=='local-user'||!['127.0.0.1','::1','::ffff:127.0.0.1'].includes(remote))fail('ACCESS_DENIED','Private current reader.',403);
+          if(!['/api/kristals','/api/bootstrap','/api/capabilities','/api/query','/api/facets','/api/entity','/api/constellation','/api/navigation/plan','/api/navigation/project','/api/evidence','/api/validate-state','/api/current/artifact'].includes(url.pathname))fail('NOT_FOUND','Endpoint unavailable in current native mode.',404);
+        }
         if(isKU6UI(url.pathname)) {
           if(process.env.KOA_KU6E_ENABLE!=='1'||process.env.KOA_KU5F_ENABLE!=='1') return send({error:{code:'KNOWLEDGE_DISABLED'}},404);
           requireScope(principal,'read');
@@ -261,7 +280,8 @@ export function createServer({
         }
         if(req.method==='GET' && url.pathname==='/api/kristals') {
           requireScope(principal,'read');
-          if(c1Explorer){const items=c1Items(principal),current=c1Default(items);return send({selectable:true,requiresSelection:false,current,defaultKristal:current,items,c1Private:true,publication_authorized:false});}
+          if(currentReader){const locale=url.searchParams.get('ui')||'fr',items=currentReader.items(locale),current=c1Default(items);return send({selectable:true,requiresSelection:false,current,defaultKristal:current,items,c1Private:true,currentFederation:true,publication_authorized:false});}
+          if(c1Explorer){const items=c1Items(principal),current=c1Default(items);return send({selectable:true,requiresSelection:false,current,defaultKristal:current,items,c1Private:true,publication_authorized:false,...(config.deploymentProfile==='local'&&principal.id==='local-user'&&lightOrigin(process.env.KONSTELLATION_CURRENT_LIGHT)?{currentLight:lightOrigin(process.env.KONSTELLATION_CURRENT_LIGHT)}:{})});}
           const current = requestedKristal(req);
           return send({
             selectable: Boolean(collection?.selectable),
@@ -278,7 +298,19 @@ export function createServer({
         }
         const c1Selected=c1Explorer?c1Selection(req,principal):null;
         const selectedKristal = c1Selected?c1Selected.id:requestedKristal(req);
-        if(c1Selected && req.method==='POST' && ['/api/c1/reference','/api/c1/reference-targets','/api/c1/knowledge'].includes(url.pathname)){
+        if(currentReader){
+          const {id,locale}=c1Selected, r=currentReader.row(id,locale);
+          if(url.pathname==='/api/current/artifact'&&req.method==='GET'){
+            const ix=url.searchParams.get('index'),off=url.searchParams.get('offset')||'0';
+            if(!/^\d+$/.test(ix||'')||!/^\d+$/.test(off))fail('INVALID_QUERY','Invalid artifact page.',400);
+            return send(currentReader.artifact(id,locale,Number(ix),Number(off)));
+          }
+          if(r.kind==='native'){
+            if(req.method!=='GET'||url.pathname!=='/api/bootstrap')fail('NOT_FOUND','Native contract: no graph projection.',404);
+            return send({title:currentReader.items(locale).find(x=>x.id===id).label,kristal:id,c1Private:true,currentFederation:true,currentNative:currentReader.native(id,locale),publication_authorized:false,principal:{id:principal.id}});
+          }
+        }
+        if(c1Selected && !currentReader && req.method==='POST' && ['/api/c1/reference','/api/c1/reference-targets','/api/c1/knowledge'].includes(url.pathname)){
           if(!req.headers['content-type']?.startsWith('application/json'))fail('INVALID_QUERY','Content-Type application/json requis.',415);
           const b=await body(req,8192);
           if(!b||typeof b!=='object'||Array.isArray(b)||!/^KQ[1-9][0-9]*$/.test(b.id||'')||typeof b.id!=='string')fail('INVALID_QUERY','Identité native requise.',400);
@@ -301,7 +333,7 @@ export function createServer({
           }
           return send(url.pathname==='/api/c1/reference'?{reference:ref,publication_authorized:false}:v11ReferenceTargets(v11Reader,principal,config.deploymentProfile,ref,locale));
         }
-        if(c1Selected && v11Reader.datasets.find(d=>d.id===selectedKristal)?.large){
+        if(c1Selected && !currentReader && v11Reader.datasets.find(d=>d.id===selectedKristal)?.large){
           // Same Explorer / ConstellationView. No global historical pack or implicit fallback.
           if(!(req.method==='GET'&&url.pathname==='/api/bootstrap')&&!(req.method==='POST'&&['/api/c1/mesh/search','/api/constellation','/api/entity'].includes(url.pathname)))fail('NOT_FOUND','MESH : fonctionnalité non disponible en lecture paginée.',404);
           const ds=v11Reader.datasets.find(d=>d.id===selectedKristal), {locale}=c1Selected;
@@ -314,10 +346,11 @@ export function createServer({
             if(url.searchParams.has('readerPolicyRef')&&url.searchParams.get('readerPolicyRef')!==context.readerPolicyRef)fail('CONTEXT_UNAVAILABLE','Politique MESH inconnue.',409);
             const entry=meshEntry(mesh,ds.title),sample=meshSearch(mesh,'',0).entities;
             const entities=[...new Map([...(entry?[entry]:[]),...sample].map(e=>[e.id,e])).values()];
-            return send({version:versionInfo().version,title:ds.title,description:'MESH · V11 · bounded local exploration',synthetic:false,context,kristal:selectedKristal,
+            return send({version:versionInfo().version,title:ds.title,description:c1UI(locale).mesh,synthetic:false,context,kristal:selectedKristal,
               registry:{entityTypes:['kristal_entity'],relations:[]},lenses:[{id:lensRef,rootType:'kristal_entity',label:{fr:label,en:label},facets:[],pivots:[]}],entities,
-              presentation:{typeLabels:{kristal_entity:label},featuredTypes:[]},policies:[{ref:context.readerPolicyRef,id:'c1:private',label:'Private V11 · not evaluated',available:true,defaultPageSize:MESH_WINDOW}],
-              capabilities:{filters:false,pivots:false,evidence:true,adaptiveNavigation:false,packAdapter:'c1-v11-mesh-window',relations:{}},communication:{available:false,reason:'Private V11: disabled'},
+              presentation:{typeLabels:{kristal_entity:label},featuredTypes:[]},policies:[{ref:context.readerPolicyRef,id:'c1:private',label:c1UI(locale).policy,available:true,defaultPageSize:MESH_WINDOW}],
+              capabilities:{filters:false,pivots:false,evidence:true,adaptiveNavigation:false,packAdapter:'c1-v11-mesh-window',relations:{}},communication:{available:false,reason:c1UI(locale).disabled},
+              readingNotice:{heading:c1UI(locale).heading,text:c1UI(locale).text},
               c1Private:true,c1:{paged:true,identity_count:totals.identities,entity_count:totals.entities,assertion_count:totals.assertions,entrypoint:entry?{id:entry.id}:null,publication_authorized:false,canonical_admission:false},
               v11Available:true,koreographAvailable:false,principal:{id:principal.id,roles:principal.roles,scopes:principal.scopes}});
           }
@@ -360,8 +393,9 @@ export function createServer({
           const bootContext=requestedPolicyRef ? requestEngine.context(requestedPolicyRef) : requestEngine.context();
           // scope() validates the requested policy before any registry/Lens metadata is exposed.
           requestEngine.scope(bootContext);
-          const communication=c1Explorer?{available:false,reason:'Private V11: disabled'}:await semantik.capabilities(); const bootStart=performance.now(); const boot=requestEngine.bootstrap(requestLenses,bootContext); observe('bootstrap_duration_ms',performance.now()-bootStart); boot.capabilities.sa=communication.available;
-          if(c1Explorer){boot.readingNotice={heading:'Private V11 · non canonical',text:'Candidate ≠ accepted. No publication. Labels from observed native/external resources only.'};boot.c1Private=true;boot.c1=requestEngine.pack.integration.c1;}
+          const communication=c1Explorer?{available:false,reason:c1UI(c1Selected?.locale).disabled}:await semantik.capabilities(); const bootStart=performance.now(); const boot=requestEngine.bootstrap(requestLenses,bootContext); observe('bootstrap_duration_ms',performance.now()-bootStart); boot.capabilities.sa=communication.available;
+          if(currentReader){const copy=currentUI(c1Selected.locale);boot.readingNotice={heading:copy.policy,text:copy.description};boot.c1Private=true;boot.currentFederation=true;boot.c1=requestEngine.pack.integration.c1;boot.currentSources=currentReader.native(selectedKristal,c1Selected.locale);}
+          else if(c1Explorer){boot.readingNotice={heading:c1UI(c1Selected?.locale).heading,text:c1UI(c1Selected?.locale).text};boot.c1Private=true;boot.c1=requestEngine.pack.integration.c1;}
           return send(url.pathname==='/api/bootstrap'?{...boot,communication,kristal:selectedKristal,v11Available:config.deploymentProfile==='local'&&Boolean(v11Reader?.principals?.has(principal.id)),koreographAvailable:!c1Explorer&&config.deploymentProfile==='local'&&principal.id!=='anonymous'&&process.env.KONSTELLATION_KOREOGRAPH!=='off',principal:{id:principal.id,roles:principal.roles,scopes:principal.scopes}}:{...boot.capabilities,communication});
         }
         if(req.method!=='POST') fail('NOT_FOUND','Endpoint introuvable.',404);
@@ -396,6 +430,7 @@ export function createServer({
         }
       }
       if(!['GET','HEAD'].includes(req.method)) fail('NOT_FOUND','Introuvable.',404);
+      if(currentReader&&decodeURIComponent(url.pathname).startsWith('/kristals-publics'))fail('NOT_FOUND','Unavailable in current private mode.',404);
       if(url.pathname==='/kristals-publics'||url.pathname==='/kristals-publics/') {
         status=302;res.writeHead(302,{'Location':'/kristals-publics/index.html','Cache-Control':'no-store'});return res.end();
       }
@@ -441,7 +476,10 @@ export function createServer({
 
 if(process.argv[1]&&import.meta.url.startsWith('file:')&&fileURLToPath(import.meta.url)===path.resolve(process.argv[1])){
   const config=loadConfig();
-  const c1Explorer=process.env.KONSTELLATION_C1_EXPLORER==='true';
+  const currentConfig=process.env.KONSTELLATION_CURRENT_CONFIG;
+  if(currentConfig&&process.env.KONSTELLATION_V11_CONFIG)fail('INVALID_CONFIG','Select either current or historical reader, not both.',500);
+  const currentReader=currentConfig?await loadCurrentReader(currentConfig,process.env.KONSTELLATION_CURRENT_SHA):null;
+  const c1Explorer=Boolean(currentReader)||process.env.KONSTELLATION_C1_EXPLORER==='true';
   const backendConfig=c1Explorer?null:(process.env.KONSTELLATION_BACKEND_CONFIG || null);
   const pack=c1Explorer?readJson(path.join(ROOT,'data/neutral.pack.json')):backendConfig?await loadIntegration(backendConfig):loadPack();
   const selection=backendConfig?listIntegrationKristals(backendConfig):{selectable:false,defaultKristal:null,items:[]};
@@ -453,7 +491,7 @@ if(process.argv[1]&&import.meta.url.startsWith('file:')&&fileURLToPath(import.me
   const semantik=new SemantikAdapter(!c1Explorer&&process.env.KONSTELLATION_SA_CONFIG?readJson(process.env.KONSTELLATION_SA_CONFIG):null);
   if(process.env.KONSTELLATION_V11_CONFIG && !['127.0.0.1','::1','localhost'].includes(config.host)) fail('INVALID_CONFIG','Le lecteur V11 privé exige une adresse loopback.',500);
   const v11Reader=loadV11Config(process.env.KONSTELLATION_V11_CONFIG||null,config.deploymentProfile);
-  const server=createServer({engine,semantik,config,collection,v11Reader,c1Explorer});
+  const server=createServer({engine,semantik,config,collection,v11Reader,c1Explorer,currentReader});
   const shutdown=(signal)=>{log('info','shutdown_requested',{signal}); server.close(()=>process.exit(0)); setTimeout(()=>process.exit(1),5000).unref();};
   process.on('SIGTERM',()=>shutdown('SIGTERM')); process.on('SIGINT',()=>shutdown('SIGINT'));
   server.listen(config.port,config.host,()=>log('info','server_started',{host:config.host,port:config.port,profile:config.deploymentProfile}));

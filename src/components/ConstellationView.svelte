@@ -3,12 +3,28 @@
   import { onDestroy, tick } from 'svelte';
   import KoreographStudio from './KoreographStudio.svelte';
   import { layoutConstellation, splitLabel } from '../lib/constellation/layout.js';
+  import { isEnglishFallback } from '../lib/c1-ui.mjs';
   import { previewWithoutCenter, splitObservedLabel } from '../lib/constellation/c1-display.mjs';
   import { portraitFor, orbitPreview } from '../lib/constellation/profile.mjs';
   export let locale = 'fr';
   export let privateGraph = false;
   export let meshPaged = false;
   let meshOffset=0, previousMeshFocus='';
+  let neighborOffset=0, neighborRelation='', neighborDirection='all', previousNeighborFocus='';
+  function sameNeighborScope(a,b){
+    if(!a||!b)return false;
+    try{
+      const x=JSON.parse(a),y=JSON.parse(b);
+      for(const k of ['neighborOffset','neighborRelation','neighborDirection']){delete x[k];delete y[k];}
+      return JSON.stringify(x)===JSON.stringify(y);
+    }catch{return false;}
+  }
+  const navWords={fr:['Relation','Toutes les relations','Direction','Toutes','Entrantes','Sortantes','Voisins'],en:['Relationship','All relationships','Direction','All','Incoming','Outgoing','Neighbors'],es:['Relación','Todas las relaciones','Dirección','Todas','Entrantes','Salientes','Vecinos'],it:['Relazione','Tutte le relazioni','Direzione','Tutte','Entranti','Uscenti','Vicini'],fi:['Suhde','Kaikki suhteet','Suunta','Kaikki','Saapuvat','Lähtevät','Naapurit'],de:['Beziehung','Alle Beziehungen','Richtung','Alle','Eingehend','Ausgehend','Nachbarn']};
+  $: navText=navWords[locale]||navWords.en;
+  $: directPage=privateGraph&&neighborMode&&!meshPaged&&current?.focus?.kind==='entity'&&!current.groupId;
+  $: neighborFocus=JSON.stringify([directPage,context,kristal,current?.focus,current?.groupId,limit]);
+  $: if(neighborFocus!==previousNeighborFocus){previousNeighborFocus=neighborFocus;neighborOffset=0;neighborRelation='';neighborDirection='all';}
+
   const meshWords={fr:['Assertions du voisinage','Précédente','Suivante','Aucun voisin direct dans cette page.'],en:['Neighborhood assertions','Previous','Next','No direct neighbor on this page.'],es:['Afirmaciones del entorno','Anterior','Siguiente','Sin vecinos directos en esta página.'],it:['Asserzioni del vicinato','Precedente','Successiva','Nessun vicino diretto in questa pagina.'],fi:['Naapuruston väitteet','Edellinen','Seuraava','Ei suoria naapureita tällä sivulla.'],de:['Aussagen der Nachbarschaft','Zurück','Weiter','Keine direkten Nachbarn auf dieser Seite.']};
   $: meshText=meshWords[locale]||meshWords.en;
   let directNeighbors = true;
@@ -73,7 +89,7 @@
   $: meshFocus=JSON.stringify([meshPaged,context,kristal,current?.focus,current?.groupId]);
   $: if(meshFocus!==previousMeshFocus){previousMeshFocus=meshFocus;meshOffset=0;}
   $: requestKey = current
-    ? JSON.stringify({ context, lensRef, focus: current.focus, groupId: current.groupId, limit:meshPaged?24:limit, kristal, authToken, c1Neighbors: neighborMode, ...(meshPaged?{meshOffset}:{}) })
+    ? JSON.stringify({ context, lensRef, focus: current.focus, groupId: current.groupId, limit:meshPaged?24:limit, kristal, authToken, c1Neighbors: neighborMode, ...(meshPaged?{meshOffset}:directPage?{neighborOffset,neighborRelation:neighborRelation||null,neighborDirection}:{}) })
     : '';
   $: if (requestKey && requestKey !== requestedKey) load(requestKey, path.length);
   $: koreographTarget = current && requestKey && resolvedKey === requestKey && !busy && !error ? {focus:current.focus,groupId:current.groupId} : null;
@@ -274,7 +290,7 @@
   <div class="constellation-toolbar">
     <nav class="constellation-breadcrumb" aria-label="Chemin de constellation">
       <button on:click={() => go(-1)}>{ui(locale,'constellationSelection')}</button>
-      {#each path as item, i}<span>›</span><button class:current={i === path.length - 1} on:click={() => go(i)}>{item.label}</button>{/each}
+      {#each path as item, i}<span>›</span><button class:lexical-fallback={privateGraph&&isEnglishFallback(item.label,locale)} class:current={i === path.length - 1} on:click={() => go(i)}>{item.label}</button>{/each}
     </nav>
     {#if !meshPaged}<label class="satellite-limit">
       <span>{ui(locale,'constellationSatellites')} <strong>{limit}</strong></span>
@@ -328,7 +344,7 @@
           <circle r="24" />
           <text class="history-mark" y="5" text-anchor="middle">‹</text>
           <text class="history-kicker" y="-35" text-anchor="middle">{ui(locale,'constellationPrevious')}</text>
-          {#each (privateGraph ? splitObservedLabel(previousEntry.label, 15) : splitLabel(previousEntry.label, 15)) as line, i}<text class="history-label" y={44 + i * 16} text-anchor="middle">{line}</text>{/each}
+          {#each (privateGraph ? splitObservedLabel(previousEntry.label, 15) : splitLabel(previousEntry.label, 15)) as line, i}<text font-style={privateGraph&&isEnglishFallback(previousEntry.label,locale)?'italic':undefined} class="history-label" y={44 + i * 16} text-anchor="middle">{line}</text>{/each}
           <title>{ui(locale,'undo')} {previousEntry.label}</title>
         </g>
       {/if}
@@ -338,7 +354,7 @@
           <g class="constellation-center constellation-center-motion">
             <circle r="76" />
             <title>{model.center.label}</title>
-            {#each (privateGraph ? splitObservedLabel(model.center.label, 18) : splitLabel(model.center.label, 18)) as line, i}<text y={-5 + i * 20} text-anchor="middle">{line}</text>{/each}
+            {#each (privateGraph ? splitObservedLabel(model.center.label, 18) : splitLabel(model.center.label, 18)) as line, i}<text font-style={privateGraph&&isEnglishFallback(model.center.label,locale)?'italic':undefined} y={-5 + i * 20} text-anchor="middle">{line}</text>{/each}
             {#if model.center.kind !== 'group'}<text class="node-kind" y="42" text-anchor="middle">{privateKindLabels[locale]?.[model.center.kind] || model.center.kind}</text>{/if}
           </g>
         {/key}
@@ -366,7 +382,7 @@
           <g class="constellation-node-motion">
             <circle r={radius(node)} />
             {#if node.count !== null}<text class="node-count" y="4" text-anchor="middle">{node.count}</text>{:else}<text class="node-mark" y="5" text-anchor="middle">{node.kind === 'source' ? '◫' : node.kind === 'group' ? '✦' : '•'}</text>{/if}
-            {#each (privateGraph ? splitObservedLabel(node.label) : splitLabel(node.label)) as line, i}<text class="node-label" y={radius(node) + 22 + i * 19} text-anchor="middle">{line}</text>{/each}
+            {#each (privateGraph ? splitObservedLabel(node.label) : splitLabel(node.label)) as line, i}<text font-style={privateGraph&&isEnglishFallback(node.label,locale)?'italic':undefined} class="node-label" y={radius(node) + 22 + i * 19} text-anchor="middle">{line}</text>{/each}
             <title>{node.label}{relationshipHint(node)?' · '+relationshipHint(node):''}{node.salience ? ` · score ${node.salience.score} · ${node.evidence.assertionCount} assertion(s)` : ''}</title>
           </g>
         </g>
@@ -399,7 +415,7 @@
             <g transform={`translate(${child.x} ${child.y})`}>
               <circle r="20" />
               <text class="preview-symbol" text-anchor="middle" y="4">{child.kind === 'group' ? '✦' : '•'}</text>
-              {#each (privateGraph ? splitObservedLabel(child.label, 13) : splitLabel(child.label, 13)) as line, k}<text class="preview-label" text-anchor="middle" y={30 + k * 13}>{line}</text>{/each}
+              {#each (privateGraph ? splitObservedLabel(child.label, 13) : splitLabel(child.label, 13)) as line, k}<text font-style={privateGraph&&isEnglishFallback(child.label,locale)?'italic':undefined} class="preview-label" text-anchor="middle" y={30 + k * 13}>{line}</text>{/each}
             </g>
           {/each}
           {#if previewBusy}<text class="preview-loading" x={hoveredNode.x} y={hoveredNode.y + 54} text-anchor="middle">{ui(locale,'constellationPreview')}</text>{/if}
@@ -421,6 +437,14 @@
       </div>
     {/if}
     {#if privateGraph && neighborMode && current?.focus?.kind==='entity' && !current.groupId && !busy && !model.satellites.length}<p class="hint">{meshPaged ? meshText[3] : graphLabelsHere[2]}</p>{/if}
+    {#if directPage && model.neighborPage && sameNeighborScope(resolvedKey,requestKey) && !error}
+      <div class="constellation-footer">
+        <label>{navText[0]} <select aria-label={navText[0]} value={neighborRelation} on:change={(e)=>{neighborRelation=e.currentTarget.value;neighborOffset=0;clearPreview();}}><option value="">{navText[1]}</option>{#each model.neighborPage.relations as r}<option class:lexical-fallback={privateGraph&&isEnglishFallback(r.label,locale)} value={r.id}>{r.label}</option>{/each}</select></label>
+        <label>{navText[2]} <select aria-label={navText[2]} value={neighborDirection} on:change={(e)=>{neighborDirection=e.currentTarget.value;neighborOffset=0;clearPreview();}}><option value="all">{navText[3]}</option><option value="incoming">{navText[4]}</option><option value="outgoing">{navText[5]}</option></select></label>
+        <span>{navText[6]} : {model.neighborPage.total?model.neighborPage.offset+1:0}–{Math.min(model.neighborPage.offset+model.neighborPage.limit,model.neighborPage.total)} / {model.neighborPage.total}</span>
+        <div><button class="button" disabled={busy||!model.neighborPage.offset} on:click={()=>{clearPreview();neighborOffset=Math.max(0,model.neighborPage.offset-model.neighborPage.limit);}}>← {meshText[1]}</button><button class="button" disabled={busy||model.neighborPage.offset+model.neighborPage.limit>=model.neighborPage.total} on:click={()=>{clearPreview();neighborOffset=model.neighborPage.offset+model.neighborPage.limit;}}>{meshText[2]} →</button></div>
+      </div>
+    {/if}
     {#if meshPaged && model.meshPage && resolvedKey===requestKey && !busy}
       <div class="constellation-footer"><span>{meshText[0]} : {model.meshPage.total ? model.meshPage.offset+1 : 0}–{Math.min(model.meshPage.offset+model.meshPage.limit,model.meshPage.total)} / {model.meshPage.total}</span><div><button class="button" disabled={!model.meshPage.offset} on:click={()=>{clearPreview();meshOffset=Math.max(0,model.meshPage.offset-model.meshPage.limit);}}>← {meshText[1]}</button><button class="button" disabled={model.meshPage.offset+model.meshPage.limit>=model.meshPage.total} on:click={()=>{clearPreview();meshOffset=model.meshPage.offset+model.meshPage.limit;}}>{meshText[2]} →</button></div></div>
     {/if}
@@ -431,3 +455,5 @@
     {#if !current}<p class="hint constellation-hint">{ui(locale,'constellationHint')}</p>{/if}
   {/if}
 </div>
+
+<style> .lexical-fallback { font-style: italic; } </style>

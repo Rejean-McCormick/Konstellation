@@ -2,7 +2,7 @@ import { canonical, compare } from '../pack.mjs';
 import { fail, validate } from '../contracts.mjs';
 import { NavigationIndex } from './index.mjs';
 import { rankCandidates } from './salience.mjs';
-import { c1DirectCandidates } from './c1-entry-neighbors.mjs';
+import {c1DirectCandidates,c1NeighborFacets,c1Page} from './c1-entry-neighbors.mjs';
 
 const titleCase = (s) =>
   String(s || '')
@@ -349,10 +349,24 @@ export function projectConstellation(engine, state, lenses, request) {
     fail('INVALID_QUERY', 'Le nombre de satellites doit être compris entre 3 et 25.');
   const index = new NavigationIndex(engine, state);
   const center = resolveFocus(engine, index, request.focus);
-  const direct = engine.pack.integration?.adapter === 'c1-v11-private-explorer' && request.c1Neighbors === true && request.focus.kind === 'entity' && !request.groupId;
+  const direct = ['c1-v11-private-explorer','current-native-graph-explorer'].includes(engine.pack.integration?.adapter) && request.c1Neighbors === true && request.focus.kind === 'entity' && !request.groupId;
+  const paged = request.neighborOffset!==undefined || request.neighborRelation!==undefined || request.neighborDirection!==undefined;
+  if(paged&&!direct)fail('INVALID_QUERY','Direct C1 neighbors required.');
+  let neighborPage=null;
   const groups = direct ? [] : automaticGroupDefinitions(engine, index, request.focus, lens);
   let candidates;
-  if (direct) candidates = c1DirectCandidates(engine,index,request.focus.id);
+  if (direct) {
+    if(paged){
+      const offset=request.neighborOffset??0, relationId=request.neighborRelation??null, direction=request.neighborDirection??'all';
+      if(!Number.isSafeInteger(offset)||offset<0||offset%limit!==0||!['all','incoming','outgoing'].includes(direction))
+        fail('INVALID_QUERY','Invalid direct neighbor filter/page.');
+      const relations=c1NeighborFacets(engine,index,request.focus.id);
+      if(relationId!==null && (typeof relationId!=='string'||!relations.some(r=>r.id===relationId)))fail('INVALID_QUERY','Relation not available for this focus.');
+      const all=c1DirectCandidates(engine,index,request.focus.id,{relationId,direction});
+      const page=c1Page(all,offset,limit);
+      candidates=page.items;neighborPage={offset:page.offset,limit:page.limit,total:page.total,relations};
+    }else candidates = c1DirectCandidates(engine,index,request.focus.id);
+  }
   else if (request.groupId) {
     const group = groups.find((g) => g.id === request.groupId);
     if (!group) fail('NOT_FOUND', 'Groupe de constellation indisponible.', 404);
@@ -371,7 +385,8 @@ export function projectConstellation(engine, state, lenses, request) {
     center: { id: center.id, kind: center.kind, label: center.label, description: center.description || '' },
     satellites: ranked.map(cleanCandidate),
     limit,
-    totalCandidates: candidates.length,
-    truncated: candidates.length > ranked.length,
+    totalCandidates: neighborPage?.total ?? candidates.length,
+    truncated: (neighborPage?.total ?? candidates.length) > ranked.length,
+    ...(neighborPage?{neighborPage}:{}),
   });
 }

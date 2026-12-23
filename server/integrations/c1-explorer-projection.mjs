@@ -2,6 +2,7 @@
 // canonical Kristal, new semantic model, public pack, or publication approval.
 import { requireKristalV11ReadView } from './kristal-v11-envelope.mjs';
 import { fail } from '../errors.mjs';
+import { c1UI } from '../../src/lib/c1-ui.mjs';
 import { c1EntryPoint } from '../navigation/c1-entry-neighbors.mjs';
 const TYPE='kristal_entity';
 export const C1_LOCALES=['fr','en','es','it','fi','de'];
@@ -37,12 +38,17 @@ export function projectC1Explorer(view,locale,title,{ordinals:globalOrdinals,sou
   requireKristalV11ReadView(view);
   need(C1_LOCALES.includes(locale)&&view.external_requested_locale===locale&&view.read_only===true&&view.publication_authorized===false&&view.access_profile==='local-explicit-only','Vue privée vérifiée requise.');
   need(view.presentation.length<=6000&&view.assertions.length<=15000,'Graphe hors budget du moteur historique.');
+  return projectExplorerGraph(view,locale,title,{ordinals:globalOrdinals,sourceOrdinals});
+}
+// The current reader independently verifies native Git graphs and their exact
+// presentation records. It does not manufacture a Framework read-view.
+export function projectExplorerGraph(view,locale,title,{ordinals:globalOrdinals,sourceOrdinals,resolveTerm=term,displayEntity=c1DisplayEntity,current=false,copy=null}={}){
   const index=new Map(view.presentation.map(p=>[p.semantic_id,p]));
   const ordinals=new Map();
   for(const kind of ['entity','property'])view.presentation.filter(p=>p.kind===kind).map(p=>p.semantic_id).sort().forEach((id,i)=>ordinals.set(id,i+1));
-  const labels=new Map(view.presentation.map(p=>[p.semantic_id,term(p,locale,globalOrdinals?.get(p.semantic_id)??ordinals.get(p.semantic_id))]));
+  const labels=new Map(view.presentation.map(p=>[p.semantic_id,resolveTerm(p,locale,globalOrdinals?.get(p.semantic_id)??ordinals.get(p.semantic_id))]));
   const label=id=>labels.get(id)?.label||id;
-  const entities=view.presentation.filter(p=>p.kind==='entity').map(p=>c1DisplayEntity(p,locale,globalOrdinals?.get(p.semantic_id)??ordinals.get(p.semantic_id)));
+  const entities=view.presentation.filter(p=>p.kind==='entity').map(p=>displayEntity(p,locale,globalOrdinals?.get(p.semantic_id)??ordinals.get(p.semantic_id)));
   const kinds=new Map();
   for(const a of view.assertions){
     for(const o of [a.object,...(a.qualifiers||[]).map(q=>q.object)])if(o.kind==='literal'&&o.datatype==='integer'&&typeof o.value==='number')need(Number.isSafeInteger(o.value),'Entier hors précision du moteur historique.');
@@ -71,10 +77,10 @@ export function projectC1Explorer(view,locale,title,{ordinals:globalOrdinals,sou
     const qualifiers=(a.qualifiers||[]).map(q=>({predicate:{id:q.predicate,label:label(q.predicate)},object:q.object.kind==='entity'?{kind:'item',value:{id:q.object.id,label:label(q.object.id)}}:{kind:q.object.datatype,value:q.object.value}}));
     return {id:a.id,subject:a.subject,relation:relationId(a.predicate,k),value,sourceRefs:[...new Set(a.sources)],
       status:'unspecified',certainty:'not_evaluated',validationStatus:'not_evaluated',validatedAs:'unspecified',authority:'upstream_v11_not_admitted',scope:{domain:'private_v11'},
-      originalPredicate:a.predicate,qualifiers,c1NativeAssertion:a,upstreamContractRef:'kristal.integration.read-view/v11.0-draft.1'};
+      originalPredicate:a.predicate,qualifiers,c1NativeAssertion:a,upstreamContractRef:current?'kristal.v11.semantic-graph':'kristal.integration.read-view/v11.0-draft.1'};
   });
-  return {schemaVersion:'0.3',title,description:'Private V11 derived display; not canonical, not authorized for publication.',synthetic:false,
-    registry:{schemaVersion:'0.2',registryRef:'c1-v11:'+view.source.namespace_id,entityTypes:[TYPE],relations:[...rels.values()]},entities,assertions,sources:[...sources.values()],
-    policies:[{id:'c1:private',label:'Private V11 · not evaluated',description:'All explicitly authorized local assertions; no independent semantic qualification.',profile:'konstellation.normalized-reader.v1',showLabels:true,statuses:['unspecified'],certainties:['not_evaluated'],validationStatuses:['not_evaluated'],validatedAs:['unspecified'],authorities:['upstream_v11_not_admitted'],requireSources:false,domain:'private_v11'}],
-    integration:{adapter:'c1-v11-private-explorer',viewKind:'derived',presentation:{typeLabels:{[TYPE]:typeNames[locale]},featuredTypes:[TYPE]},c1:{source:view.source,locale,publication_authorized:false,canonical_admission:false,coverage:view.external_observation_counts,identity_count:index.size,entity_count:entities.length,assertion_count:assertions.length,entrypoint:c1EntryPoint(entities,assertions,title)}}};
+  return {schemaVersion:'0.3',title,description:current?copy.description:c1UI(locale).description,synthetic:false,
+    registry:{schemaVersion:'0.2',registryRef:(current?'current-native:':'c1-v11:')+view.source.namespace_id,entityTypes:[TYPE],relations:[...rels.values()]},entities,assertions,sources:[...sources.values()],
+    policies:[{id:'c1:private',label:current?copy.policy:c1UI(locale).policy,description:current?copy.description:c1UI(locale).policyDescription,profile:'konstellation.normalized-reader.v1',showLabels:true,statuses:['unspecified'],certainties:['not_evaluated'],validationStatuses:['not_evaluated'],validatedAs:['unspecified'],authorities:['upstream_v11_not_admitted'],requireSources:false,domain:'private_v11'}],
+    integration:{adapter:current?'current-native-graph-explorer':'c1-v11-private-explorer',viewKind:'derived',presentation:{typeLabels:{[TYPE]:typeNames[locale]},featuredTypes:[TYPE]},c1:{source:view.source,locale,...(current?{currentFederation:true,omitted:view.omitted,declared_assertions:view.declared_assertions}:{}),publication_authorized:false,canonical_admission:false,coverage:view.external_observation_counts,identity_count:index.size,entity_count:entities.length,assertion_count:assertions.length,entrypoint:c1EntryPoint(entities,assertions,title)}}};
 }

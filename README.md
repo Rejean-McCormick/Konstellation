@@ -1,3 +1,7 @@
+<!-- current-native-20261222:begin -->
+> **Lecture courante (22 décembre 2026)** : voir [Fédération actuelle ML6](docs/CURRENT_NATIVE_ML6.md). Le démarrage normal utilise le registre Manager courant et les 127 Kristals ; les procédures C1 historiques ci-dessous restent des archives du profil séparé. Aucune nouvelle qualification ni publication.
+<!-- current-native-20261222:end -->
+
 <!-- koa-c1-docs-20261207:begin -->
 > **Actualisation opérationnelle — 7 décembre 2026 :** L’explorateur historique prend en charge la lecture native privée v11, MESH paginé et le passage par références déclarées.  
 > **Point d’entrée actuel :** [Guide d’utilisation pour les humains et les IA](docs/ai/USAGE_C1.md) — commandes, interfaces, choix du périmètre, preuves et limites. Lire ce guide avant de suivre une procédure ancienne. Les états datés, anciens bilans et consignes de reprise ci-dessous restent des archives lorsqu’ils décrivent une situation antérieure ; les contrats, pins, verrous et preuves propriétaires restent applicables. Cette actualisation ne confère aucune qualification indépendante ni autorisation de publication.
