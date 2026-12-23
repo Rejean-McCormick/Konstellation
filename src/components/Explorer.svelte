@@ -1083,7 +1083,7 @@
     </nav>
     <label class="language-switch" for="konstellation-language">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18M5 7.5h14M5 16.5h14"/></svg>
-      <strong>{ui(locale,'language')}</strong>
+      <strong lang="en">Language</strong>
       <select id="konstellation-language" aria-label={'Language · '+ui(locale,'language')} value={locale} disabled={switchingKristal || busy} on:change={(e) => chooseLocale(e.currentTarget.value)}>
         {#each (c1Private?c1Locales:LOCALES) as language}<option lang={language} value={language}>{LANGUAGE_NAMES[language]}</option>{/each}
       </select>
