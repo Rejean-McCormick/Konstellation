@@ -11,6 +11,7 @@ import path from 'node:path';
 let engine, lenses;
 beforeEach(() => {
   localStorage.clear();
+  localStorage.setItem('konstellation.locale.v1', 'fr');
   engine = new Engine(loadPack());
   // The demo Explorer test explicitly exercises the sociodemography Lens.
   // Generic loadLenses(engine) omits that named Lens, causing an invalid
@@ -130,8 +131,9 @@ test('pivots complete selection, records undo and switches views', async () => {
 test('constellation recenters an entity and exposes bounded semantic groups', async () => {
   await ready();
   await fireEvent.click(screen.getByRole('button', { name: '◈ Constellation' }));
-  expect(document.querySelector('.constellation-canvas')).toBeTruthy();
-  const augustin = screen.getByRole('button', { name: 'Explorer Augustin d’Hippone' });
+  const canvas = document.querySelector('.constellation-canvas');
+  expect(canvas).toBeTruthy();
+  const augustin = within(canvas).getByRole('button', { name: /^Augustin d’Hippone(?: · |$)/ });
   await fireEvent.click(augustin);
   await waitFor(() => expect(document.querySelector('.constellation-center')?.textContent).toContain('Augustin'));
   await waitFor(() => expect(document.querySelectorAll('.constellation-node').length).toBeGreaterThan(0));
