@@ -1,5 +1,6 @@
 <script>
   import { onMount } from 'svelte';
+  import { installAccessibility } from '../lib/koa-accessibility.mjs';
   import { words, display, searchEntries, neighborhood as findNeighborhood, previewEdges } from '../lib/c1-v11-navigation.mjs';
   let catalog=null, dataset='', locale='', view=null, selected=null, query='', error='', busy=false, token='';
   let page=null, detail=null, generation=0, paged=false, appliedQuery='', offset=0, history=[];
@@ -40,10 +41,12 @@
   function goBack(){const id=history[history.length-1];if(id){history=history.slice(0,-1);chooseEntity(id,0,false);}}
   function changePage(n){if(paged)refresh(n,selected);else offset=n;}
   function submitSearch(){if(paged)refresh(0,selected);else offset=0;}
+  $: if (typeof document !== 'undefined') document.documentElement.lang = locale || 'fr';
+  onMount(installAccessibility);
   onMount(start);
 </script>
 <svelte:head><title>{t.title} — Konstellation</title></svelte:head>
-<div class="v11-shell" lang={locale||'fr'}>
+<main class="v11-shell" lang={locale||'fr'}>
   <header><a href="http://127.0.0.1:47653/" target="_blank" rel="noopener noreferrer" aria-label={locale.startsWith('en') ? 'Open Wormhole' : 'Ouvrir Wormhole'} title={locale.startsWith('en') ? 'Open Wormhole' : 'Ouvrir Wormhole'}><img src="/brand-logo.svg" alt="" width="54" height="34" /></a><a href="/">← {t.back}</a><h1>{t.title}</h1></header>
   <p class="private">{t.private} · {t.candidate} ≠ {t.accepted}</p>
   {#if !catalog}<section><label for="v11-token">{t.token}</label><input id="v11-token" type="password" bind:value={token} autocomplete="off"/><button type="button" on:click={start} disabled={busy}>{t.open}</button></section>{/if}
@@ -67,15 +70,15 @@
       <div class="entities"><h2>{t.entities}</h2><form class="search" on:submit|preventDefault={submitSearch}><label for="v11-search">{t.search}</label><input id="v11-search" type="search" maxlength="160" bind:value={query} on:input={()=>{if(!paged)offset=0;}}/><button type="submit" disabled={busy}>{t.searchAction}</button></form>
       <ul>{#each entries as item (item.semantic_id)}<li><button class:selected={selected===item.semantic_id} type="button" aria-pressed={selected===item.semantic_id} disabled={busy} on:click={()=>chooseEntity(item.semantic_id)}><span class:fallback={display(item,item.semantic_id,locale).fallback}>{display(item,item.semantic_id,locale).term}</span>{#if display(item,item.semantic_id,locale).fallback}<small> [{display(item,item.semantic_id,locale).locale.toUpperCase()}]</small>{:else if display(item,item.semantic_id,locale).source==='missing'}<small> · {t.missing}</small>{/if}</button></li>{/each}</ul>
       {#if !entries.length}<p>{t.empty}</p>{/if}
-      {#if listPage}<p>{count(listPage.total,locale)} {t.results} · {listPage.total?listPage.offset+1:0}–{Math.min(listPage.offset+listPage.limit,listPage.total)}</p><div class="buttons"><button type="button" disabled={busy||listPage.offset===0} on:click={()=>changePage(listPage.offset-listPage.limit)}>{t.previous}</button><button type="button" disabled={busy||listPage.offset+listPage.limit>=listPage.total} on:click={()=>changePage(listPage.offset+listPage.limit)}>{t.next}</button></div>{/if}
+      {#if listPage}<p role="status">{count(listPage.total,locale)} {t.results} · {listPage.total?listPage.offset+1:0}–{Math.min(listPage.offset+listPage.limit,listPage.total)}</p><div class="buttons"><button type="button" disabled={busy||listPage.offset===0} on:click={()=>changePage(listPage.offset-listPage.limit)}>{t.previous}</button><button type="button" disabled={busy||listPage.offset+listPage.limit>=listPage.total} on:click={()=>changePage(listPage.offset+listPage.limit)}>{t.next}</button></div>{/if}
       </div>
       <div class="entity-detail"><h2>{t.detail}</h2>
       {#if history.length}<button type="button" disabled={busy} on:click={goBack}>← {t.history}</button>{/if}
       {#if selected&&(!paged||detail)}
-        <h3 class:fallback={chosen.fallback}>{chosen.term}{#if chosen.fallback} [{chosen.locale.toUpperCase()}]{/if}</h3>
+        <h3 aria-live="polite" class:fallback={chosen.fallback}>{chosen.term}{#if chosen.fallback} [{chosen.locale.toUpperCase()}]{/if}</h3>
         {#if current?.external_observation?.term}<p class="origin">{t.reference}: {current.external_observation.external_id} · {current.external_observation.mapping_status==='candidate'?t.candidate:t.accepted} · {chosen.source==='R7_INTERNAL_ATTESTED_TERM_NOT_PREFERRED_LABEL'?t.r7:chosen.fallback?t.fallback:t.direct} · {chosen.locale}</p>{/if}
         <details class="diagnostics"><summary>{t.technical}</summary><p>{selected} · {t.native}: {current?.lexical?.term||t.missing}</p>{#if current?.external_observation}<p>{current.external_observation.external_id} · {current.external_observation.mapping_status} · {current.external_observation.status} · {current.external_observation.relation}</p>{/if}{#if current?.accepted_external_exact}<p>accepted exactMatch: {current.accepted_external_exact.system} {current.accepted_external_exact.id}</p>{/if}</details>
-        {#if edges.length}<h3>{t.graph}</h3><p class="origin">{t.graphLimit} ({edges.length})</p><div class="graph" aria-label={t.graph}>
+        {#if edges.length}<h3>{t.graph}</h3><p class="origin">{t.graphLimit} ({edges.length})</p><div class="graph" role="group" aria-label={t.graph}>
           {#each edges as edge (edge.id)}<div class="edge"><span class="focus-node" class:fallback={chosen.fallback}>{chosen.term}{#if chosen.fallback} [{chosen.locale.toUpperCase()}]{/if}</span><span class="predicate" class:fallback={txt(presentations,edge.predicate).fallback}>{edge.direction==='out'?'→':'←'} {txt(presentations,edge.predicate).term}{#if txt(presentations,edge.predicate).fallback} [{txt(presentations,edge.predicate).locale.toUpperCase()}]{/if}</span><button class:fallback={txt(presentations,edge.target).fallback} type="button" disabled={busy} on:click={()=>chooseEntity(edge.target)}>{txt(presentations,edge.target).term}{#if txt(presentations,edge.target).fallback} [{txt(presentations,edge.target).locale.toUpperCase()}]{/if}</button></div>{/each}
         </div>{/if}
         <h3>{t.relations} ({count(paged?detail.page.total:neighborhood.length,locale)})</h3>
@@ -90,7 +93,7 @@
       </div>
     </section>
   {/if}
-</div>
+</main>
 <style>
   .v11-shell{max-width:1380px;margin:0 auto;padding:1.5rem;font-family:system-ui,sans-serif;line-height:1.5}
   header,.controls,.buttons,.statement{display:flex;gap:.75rem;align-items:center;flex-wrap:wrap}

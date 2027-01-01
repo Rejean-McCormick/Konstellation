@@ -13,6 +13,14 @@ structure visible
   -> renderer
 ```
 
+## Navigation au clavier
+
+Dans l’explorateur ou le lecteur V11, utilisez les titres et les commandes pour passer de la recherche à la fiche sélectionnée. Les annonces indiquent le chargement, le nombre de résultats et la sélection. Les relations peuvent aussi se lire dans les vues textuelles disponibles.
+
+Au début de la page, appuyez sur Tab pour atteindre **Aller au contenu principal** (**Skip to main content** en anglais), puis sur Tab pour **Explorer la page** (**Explore page** en anglais). Ouvrez l’explorateur avec Entrée et cherchez un nom ou choisissez une catégorie. Sélectionnez un résultat pour y placer le focus. Une seconde pression sur Entrée active la commande. Échap ferme l’explorateur et ramène au bouton d’ouverture.
+
+**Essai local du 31 décembre 2026.** L’explorateur a passé les quatre vérifications sur un paquet de démonstration. Le lecteur V11 a fait l’objet d’un essai distinct avec des réponses simulées. Les vérifications ont porté sur l’ouverture, le champ de recherche, le retour du focus et le raccourci vers le contenu principal. Les essais avec un lecteur d’écran et une plage braille restent à faire.
+
 ## 2. Vocabulaire d'affordances
 
 Le vocabulaire cible comprend au minimum :

@@ -2,6 +2,7 @@
   import CurrentNativeView from './CurrentNativeView.svelte';
   import {currentUI} from '../lib/current-ui.mjs';
   import { onMount, tick } from 'svelte';
+  import { installAccessibility } from '../lib/koa-accessibility.mjs';
   import { c1UI, isEnglishFallback, lightOrigin, localeResume, verifiedResume } from '../lib/c1-ui.mjs';
   import KnowledgeCard from './KnowledgeCard.svelte';
   import Communication from './Communication.svelte';
@@ -933,6 +934,7 @@
     target?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
     target?.querySelector('input[data-testid="astrolabe-search"]')?.focus({ preventScroll: true });
   }
+  onMount(installAccessibility);
   onMount(() => {
     let alive = true;
     let savedLocale=null;
@@ -1075,11 +1077,12 @@
       <a href="/">Konstellation<small>{ui(locale,'brandTagline')}</small></a>
     </div>
     <nav aria-label="Navigation principale">
-      {#if fleetEnabled}<button class:active={fleetView} on:click={() => (fleetView = true)}>{locale === 'fr' ? 'Mes Kristals' : 'My Kristals'}</button>{#if !selectionRequired || kristal}<button class:active={!fleetView} on:click={() => (fleetView = false)}>Explorer</button>{/if}{:else}<a class="active" href="/">Explorer</a>{/if}{#if currentLight}<a href={currentLight+'?ui='+locale}>{c1UI(locale).federation}</a>{/if}{#if !c1Private}<a href="/kristals-publics/index.html">✦ {publicKristalsLabel(locale)}</a>{/if}{#if boot?.v11Available}<a href="/v11">Diagnostic V11</a>{/if}{#if boot && query && !fleetView && !technicalView && (!selectionRequired || kristal)}<a href="#astrolabe" on:click={openAstrolabe}>Astrolabe</a>{/if}{#if !c1Private}<button
+      {#if fleetEnabled}<button class:active={fleetView} aria-pressed={fleetView} on:click={() => (fleetView = true)}>{locale === 'fr' ? 'Mes Kristals' : 'My Kristals'}</button>{#if !selectionRequired || kristal}<button class:active={!fleetView} aria-pressed={!fleetView} on:click={() => (fleetView = false)}>Explorer</button>{/if}{:else}<a class="active" href="/" aria-current="page">Explorer</a>{/if}{#if currentLight}<a href={currentLight+'?ui='+locale}>{c1UI(locale).federation}</a>{/if}{#if !c1Private}<a href="/kristals-publics/index.html">✦ {publicKristalsLabel(locale)}</a>{/if}{#if boot?.v11Available}<a href="/v11">Diagnostic V11</a>{/if}{#if boot && query && !fleetView && !technicalView && (!selectionRequired || kristal)}<a href="#astrolabe" on:click={openAstrolabe}>Astrolabe</a>{/if}{#if !c1Private}<button
         class:active={showSaved}
+        aria-expanded={showSaved}
         on:click={() => (showSaved = !showSaved)}
         >{ui(locale,'saved')} <span class="nav-count">{saved.length}</span></button>{/if}
-      <button on:click={() => (showSource = !showSource)}>{ui(locale,'about')}</button>
+      <button aria-expanded={showSource} on:click={() => (showSource = !showSource)}>{ui(locale,'about')}</button>
     </nav>
     <label class="language-switch" for="konstellation-language">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18M5 7.5h14M5 16.5h14"/></svg>
@@ -1102,7 +1105,7 @@
            {#if error}<p role="alert">{error}</p>{/if}
         </form>
       {:else}
-        <p>{error || (c1Private&&kristal==='mesh-mesh-001'?meshText[4]:ui(locale,'loading'))}</p>
+        <p role={error ? 'alert' : 'status'}>{error || (c1Private&&kristal==='mesh-mesh-001'?meshText[4]:ui(locale,'loading'))}</p>
         {#if error}<button on:click={() => location.reload()}>Réessayer</button>{/if}
       {/if}
     </main>

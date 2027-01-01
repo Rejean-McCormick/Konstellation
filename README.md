@@ -13,6 +13,8 @@
 
 # Konstellation
 
+Press Tab twice to reach **Explore page** (**Explorer la page** in French). The [French keyboard guide](docs/03-navigation.md#navigation-au-clavier) covers the explorer and V11 reader.
+
 <!-- koa-knowledge-update-ku9-20261211:begin -->
 > **KU9 private qualification — 2026-12-11:** Private KU1–KU9 reader qualification; 20 semantic Kristals, native inspector, scoped search and targeted startup. [Read the dated qualification record](docs/KU9_PRIVATE_KNOWLEDGE_2026-12-11.md).
 <!-- koa-knowledge-update-ku9-20261211:end -->
